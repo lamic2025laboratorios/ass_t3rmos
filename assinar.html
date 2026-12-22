@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<!-- Só carrega o que está nesta lista. Não use scripts dentro do HTML: o navegador bloqueia -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' blob: data: https://*.firebaseio.com wss://*.firebaseio.com https://content-firebaseappcheck.googleapis.com https://www.google.com/recaptcha/ https://api.ipify.org; frame-src https://www.google.com/recaptcha/; worker-src 'self' blob:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Termo para assinatura - LAMIC</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="pac">
+<header class="top">
+  <img class="logo-pac" src="img/LAMIC%20BRANCA.png" alt="LAMIC Laboratório">
+  <div class="sub">Termo para assinatura</div>
+</header>
+
+<main class="wrap narrow" id="tAviso">
+  <section class="card okbox">
+    <div class="big" id="avIcone" hidden>
+      <svg class="svg" id="avAlerta" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5"/><path d="M12 16.2v.3"/></svg>
+      <svg class="svg" id="avOk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+    </div>
+    <h2 id="avTitulo" tabindex="-1">Carregando o termo…</h2>
+    <p id="avTexto"></p>
+    <button class="sec" id="copia" hidden>Baixar minha cópia (PDF)</button>
+  </section>
+</main>
+
+<main class="wrap narrow" id="tEntrada" hidden>
+  <form class="card login" id="fEntrada" novalidate>
+    <h2>Digite o token de acesso</h2>
+    <p class="hint">São 5 letras e números. O token está na mensagem que o Laboratório LAMIC enviou com este link.</p>
+    <label>Token de acesso <input id="senha" class="campo-senha" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="senhaErr"></label>
+    <div class="err" id="senhaErr" role="alert"></div>
+    <button class="full" id="entrar">Acessar o termo</button>
+  </form>
+</main>
+
+<main class="wrap narrow paciente" id="tTermo" hidden>
+  <ol class="etapas"><li id="et1" aria-current="step"><b>1</b>Ler o termo</li><li id="et2"><b>2</b>Assinar</li></ol>
+  <section class="card" id="ler">
+    <h2 class="ttl" id="titulo" tabindex="-1"></h2>
+    <div class="visor" id="visor"><p class="vazio">Carregando o termo…</p></div>
+    <div class="grid2">
+      <label>CPF <input id="cpf" inputmode="numeric" autocomplete="off" placeholder="000.000.000-00" aria-describedby="cpfMsg"><small class="campo-msg" id="cpfMsg" role="alert"></small></label>
+      <label>Data de nascimento <input id="nasc" inputmode="numeric" autocomplete="off" placeholder="dd/mm/aaaa" aria-describedby="nascMsg"><small class="campo-msg" id="nascMsg" role="alert"></small></label>
+    </div>
+    <div class="info" id="menor" hidden>Paciente menor de 18 anos: a assinatura deve ser feita pelo pai, mãe ou responsável legal<span id="menorItem"> (item 13 do termo)</span>.</div>
+    <button class="full" id="avancar">Avançar</button>
+  </section>
+  <section class="card" id="assin" hidden>
+    <button class="sec voltar" id="voltar">← Voltar ao termo</button>
+    <h3 id="assinT" tabindex="-1">Assinatura do Paciente</h3>
+    <div class="sigarea" id="sigArea">
+      <div class="sigwrap"><canvas id="sig" aria-label="Quadro para desenhar a assinatura"></canvas><div class="sigph" id="ph">Sua assinatura aqui</div><div class="sigline"></div></div>
+      <div class="sigbts"><button class="sec" id="limparSig">Limpar assinatura</button><button class="sec" id="sigAbre">Assinar em tela cheia</button><button id="sigFecha">Concluir assinatura</button></div>
+    </div>
+    <label class="chk"><input type="checkbox" id="aceite"><span>Li e concordo com o <span id="aceiteNome">Aviso de Privacidade e Termo de Consentimento</span> acima e reconheço esta assinatura eletrônica como meio válido para comprovar minha autoria.</span></label>
+    <div id="privacidade" hidden>
+      <label class="chk"><input type="checkbox" id="aceitePriv"><span>Li e concordo com o Aviso de Privacidade do Laboratório LAMIC.</span></label>
+      <details class="aviso-priv"><summary>Ler o Aviso de Privacidade</summary><div class="termo" id="textoPriv"></div></details>
+    </div>
+    <div class="err" id="err" role="alert"></div>
+    <button id="assinar" class="full" disabled>Assinar</button>
+  </section>
+</main>
+
+<!-- Texto do termo exibido ao paciente no celular (mesmo conteúdo do PDF) -->
+<template id="termoBody">
+<h4>1. QUEM SOMOS E A QUEM SE APLICA ESTE TERMO</h4>
+<p>O LABORATORIO LAMIC LTDA, CNPJ nº 06.736.219/0001-30, com sede na R. Pe. Cícero, nº 759, Centro, CEP 63010-020, Juazeiro do Norte-CE (“Lamic”), é o controlador dos dados pessoais tratados em seus canais digitais de atendimento. Este termo aplica-se a toda pessoa que utilize o site www.laboratoriolamic.com.br, o atendimento pelo WhatsApp, o portal ou aplicativo de resultados, formulários eletrônicos, redes sociais oficiais e qualquer outro canal eletrônico mantido pelo Lamic (“Usuário”), seja para obter informações, agendar exames, enviar pedidos médicos, consultar resultados, tratar de convênios ou registrar reclamações.</p>
+<p>Este documento informa como os dados são tratados. A maior parte do tratamento decorre da própria prestação do serviço de saúde e não depende de consentimento. Nas hipóteses em que o consentimento é a base legal aplicável, indicadas no item 4, ele é dado por ato expresso do Usuário, com o clique em “Aceitar” no banner de cookies ou em “Aceitar e continuar” no WhatsApp e nas telas de agendamento, e nunca é presumido pelo silêncio ou pela simples continuidade da conversa.</p>
+<h4>2. QUAIS DADOS SÃO COLETADOS NOS CANAIS DIGITAIS</h4>
+<p>Conforme o canal utilizado e a solicitação feita pelo Usuário, o Lamic poderá coletar:</p>
+<ul>
+<li>Dados de identificação e contato fornecidos pelo Usuário: nome, CPF, data de nascimento, telefone, e-mail e endereço;</li>
+<li>Dados de saúde fornecidos pelo Usuário para o atendimento: pedidos médicos, fotos ou arquivos de prescrições, informações sobre exames desejados, preparo, medicamentos em uso, sintomas relatados, gestação e outras condições clínicas relevantes para a coleta;</li>
+<li>Dados de convênio ou plano de saúde: operadora, número da carteira, validade e guias de autorização;</li>
+<li>Dados de acesso ao portal de resultados: número de protocolo, senha e registros de acesso;</li>
+<li>Conteúdo das conversas mantidas pelo WhatsApp e demais canais, incluindo mensagens de texto, áudios, imagens e documentos enviados pelo Usuário;</li>
+<li>Dados de navegação no site, coletados automaticamente por cookies e tecnologias semelhantes: endereço IP, tipo de dispositivo e navegador, páginas visitadas, data e hora de acesso e origem da visita;</li>
+<li>Dados de terceiros informados pelo Usuário, como os de dependentes menores, pessoas sob sua responsabilidade ou pessoa autorizada a retirar resultados, hipótese em que o Usuário declara ter legitimidade para fornecê-los.</li>
+</ul>
+<p>O Lamic solicita apenas os dados necessários ao atendimento pedido. O Usuário deve evitar enviar pelos canais digitais informações de saúde além das necessárias, e o Lamic não solicitará, por WhatsApp ou e-mail, senhas de acesso, dados de cartão de crédito ou códigos de verificação.</p>
+<h4>3. PARA QUE OS DADOS SÃO UTILIZADOS</h4>
+<ul>
+<li>Prestar atendimento, responder dúvidas e orientar sobre exames, preparo, horários, unidades, preços e convênios;</li>
+<li>Realizar agendamentos, confirmações, lembretes e reagendamentos de coletas, inclusive coleta domiciliar quando disponível;</li>
+<li>Receber pedidos médicos e guias de convênio para conferência prévia e autorização;</li>
+<li>Disponibilizar resultados de exames pelo portal, aplicativo ou link protegido, e comunicar sua liberação;</li>
+<li>Manter o histórico do atendimento e vinculá-lo ao cadastro do paciente no sistema do laboratório, para continuidade do cuidado e segurança na identificação;</li>
+<li>Registrar e tratar reclamações, sugestões e solicitações de titulares de dados pela Ouvidoria;</li>
+<li>Cumprir obrigações legais, sanitárias, fiscais e regulatórias e atender requisições de autoridades;</li>
+<li>Garantir a segurança dos canais, prevenir fraudes, uso indevido e acessos não autorizados;</li>
+<li>Medir a audiência e aprimorar o funcionamento do site, por meio de cookies analíticos;</li>
+<li>Enviar comunicações institucionais, campanhas de saúde e pesquisas de satisfação, apenas quando o Usuário tiver consentido com essa finalidade.</li>
+</ul>
+<h4>4. BASES LEGAIS DO TRATAMENTO</h4>
+<p>O tratamento dos dados nos canais digitais fundamenta-se nas seguintes hipóteses da LGPD, conforme a finalidade:</p>
+<ul>
+<li>Tutela da saúde, em procedimento realizado por serviço de saúde (art. 7º, VIII, e art. 11, II, “f”), para o recebimento de pedidos médicos, agendamento, orientação de preparo, liberação de resultados e demais atividades ligadas à realização dos exames;</li>
+<li>Execução de contrato ou de procedimentos preliminares a ele (art. 7º, V), para orçamentos, agendamentos e atendimento a convênios;</li>
+<li>Cumprimento de obrigação legal ou regulatória (art. 7º, II, e art. 11, II, “a”), para guarda de registros, notificações compulsórias e resposta a autoridades;</li>
+<li>Exercício regular de direitos (art. 7º, VI, e art. 11, II, “d”), para guarda do histórico de atendimento e das conversas como prova da relação mantida;</li>
+<li>Legítimo interesse (art. 7º, IX), exclusivamente para dados não sensíveis, na segurança dos canais, prevenção a fraudes e melhoria do atendimento, respeitadas as legítimas expectativas do Usuário;</li>
+<li>Consentimento (art. 7º, I, art. 8º e art. 11, I), manifestado de forma expressa e destacada pelo clique em “Aceitar” ou em “Aceitar e continuar”, para o uso de cookies não essenciais, para o envio de comunicações institucionais e pesquisas de satisfação e para o envio, por iniciativa do Lamic, de lembretes e de avisos sobre agendamentos e liberação de resultados pelo WhatsApp.</li>
+</ul>
+<h4>5. ATENDIMENTO PELO WHATSAPP</h4>
+<p>O atendimento pelo WhatsApp é realizado por meio da plataforma WhatsApp Business, fornecida pela Meta Platforms, que atua como operadora e pode armazenar mensagens em servidores localizados fora do Brasil. Ao utilizar esse canal, o Usuário está ciente de que as mensagens trafegam pela infraestrutura da Meta, protegidas por criptografia de ponta a ponta, e de que a transferência internacional decorrente do uso do aplicativo se dá na forma do art. 33 da LGPD, conforme os termos e a política de privacidade do próprio WhatsApp. O Lamic, por sua vez, poderá utilizar plataforma de gestão de atendimento (chatbot ou sistema de multiatendimento) contratada de fornecedor sujeito a obrigações contratuais de confidencialidade e segurança.</p>
+<p>As conversas poderão ser conduzidas por atendimento automatizado no início e transferidas a atendentes humanos. O Usuário será informado quando estiver interagindo com um sistema automatizado e poderá, a qualquer tempo, solicitar atendimento humano. O Lamic não toma decisões que afetem direitos do Usuário exclusivamente com base em tratamento automatizado.</p>
+<p>Resultados de exames não são enviados como anexo pelo WhatsApp. O canal é utilizado para comunicar a liberação do resultado e para encaminhar o link de acesso ao portal, protegido por senha pessoal. O Lamic somente conversa sobre dados de saúde com o número de telefone cadastrado pelo próprio paciente ou por seu responsável legal, e poderá solicitar a confirmação de dados de identificação antes de prestar informações.</p>
+<h4>6. COOKIES E TECNOLOGIAS SEMELHANTES NO SITE</h4>
+<p>O site utiliza cookies essenciais, necessários ao seu funcionamento, à segurança e à autenticação no portal de resultados, cujo uso independe de consentimento; e cookies analíticos e de desempenho, que medem a audiência e ajudam a melhorar a navegação, cujo uso depende do consentimento do Usuário, manifestado no banner de cookies. O Usuário pode recusar os cookies não essenciais no próprio banner ou desativá-los nas configurações de seu navegador, sem prejuízo do acesso ao conteúdo do site, ainda que algumas funcionalidades possam ficar limitadas. O Lamic não utiliza cookies para publicidade comportamental de terceiros.</p>
+<h4>7. COM QUEM OS DADOS PODEM SER COMPARTILHADOS</h4>
+<ul>
+<li>Fornecedores de tecnologia que operam o site, o portal de resultados, o sistema de gestão laboratorial, a plataforma de atendimento e a hospedagem em nuvem, na condição de operadores e sob instrução do Lamic;</li>
+<li>Meta Platforms, na condição de provedora do WhatsApp Business, nos limites descritos no item 5;</li>
+<li>Operadoras de planos e convênios de saúde, para autorização, faturamento e auditoria de exames;</li>
+<li>Laboratórios de apoio, quando o exame exigir análise externa;</li>
+<li>Médicos e profissionais de saúde solicitantes, para envio de resultados, quando autorizado pelo paciente;</li>
+<li>Autoridades públicas, sanitárias, judiciais ou administrativas, quando exigido por lei ou decisão.</li>
+</ul>
+<p>O Lamic não vende dados pessoais e não os compartilha com terceiros para fins de publicidade. Informações sobre saúde, exames e resultados não são reveladas a terceiros não autorizados, inclusive familiares, salvo autorização do paciente ou determinação legal, em respeito ao sigilo profissional e aos arts. 15 e 16 da Lei nº 15.378/2026.</p>
+<h4>8. POR QUANTO TEMPO OS DADOS SÃO CONSERVADOS</h4>
+<ul>
+<li>Dados vinculados ao prontuário e aos exames realizados: pelo prazo mínimo de 20 anos contados do último registro, nos termos do art. 6º da Lei nº 13.787/2018 e da regulamentação sanitária aplicável;</li>
+<li>Conversas de atendimento e registros de agendamento: pelo prazo de 5 anos, para fins de comprovação da relação e exercício regular de direitos, salvo se vinculadas a exame realizado, hipótese em que integram o prontuário;</li>
+<li>Dados de navegação e cookies analíticos: pelo prazo indicado no banner de cookies, não superior a 12 meses;</li>
+<li>Dados tratados com base em consentimento para comunicações e pesquisas: até a revogação do consentimento ou o descadastramento do Usuário.</li>
+</ul>
+<p>Encerrados os prazos, os dados serão eliminados ou anonimizados, ressalvadas as hipóteses de conservação do art. 16 da LGPD.</p>
+<h4>9. COMO OS DADOS SÃO PROTEGIDOS</h4>
+<p>O Lamic adota medidas técnicas e administrativas de segurança compatíveis com a natureza dos dados tratados, entre elas controle de acesso por perfil, autenticação por senha pessoal no portal de resultados, criptografia dos canais de comunicação, registro de acessos, contratos de confidencialidade com fornecedores e treinamento de seus colaboradores quanto ao sigilo. Em caso de incidente de segurança que possa acarretar risco ou dano relevante, o Lamic comunicará o fato aos Usuários afetados e à Autoridade Nacional de Proteção de Dados (ANPD), nos termos do art. 48 da LGPD. O Usuário é responsável pela guarda de sua senha e do protocolo de acesso aos resultados e pela segurança do aparelho e da conta de WhatsApp que utiliza.</p>
+<h4>10. DIREITOS DO USUÁRIO</h4>
+<p>Nos termos do art. 18 da LGPD, o Usuário pode, a qualquer momento e gratuitamente, solicitar ao Lamic a confirmação da existência de tratamento, o acesso aos dados, a correção de dados incompletos, inexatos ou desatualizados, a anonimização, o bloqueio ou a eliminação de dados desnecessários ou tratados em desconformidade com a lei, a portabilidade, a informação sobre compartilhamentos realizados, a informação sobre a possibilidade de não consentir e suas consequências, a revogação do consentimento e a oposição a tratamentos irregulares, além de peticionar à ANPD. Como paciente, o Usuário tem ainda os direitos assegurados pela Lei nº 15.378/2026, entre eles o acesso ao seu prontuário e a cópia gratuita dos resultados (art. 19), a confidencialidade de suas informações (art. 15) e o direito de consentir ou não com a revelação de dados a terceiros, inclusive familiares (art. 16).</p>
+<p>A revogação do consentimento pode ser feita pelos canais do item 11, pela opção de descadastramento nas comunicações enviadas ou pelo simples pedido, na conversa de WhatsApp, para que não sejam mais enviadas mensagens. A revogação não afeta a licitude do tratamento anterior nem alcança os dados cuja conservação decorra de obrigação legal ou da tutela da saúde.</p>
+<h4>11. ENCARREGADO PELO TRATAMENTO DE DADOS E CANAIS DE CONTATO</h4>
+<p>Encarregado pelo Tratamento de Dados Pessoais (art. 41 da LGPD): [nome do Encarregado designado], com atendimento pela Ouvidoria do Laboratório Lamic</p>
+<p>E-mail: ouvidoria@laboratoriolamic.com.br</p>
+<p>Telefone/WhatsApp: +55 88 9 9744-7877</p>
+<p>Endereço: R. Pe. Cícero, nº 759, Centro, CEP 63010-020, Juazeiro do Norte-CE</p>
+<p>As solicitações recebem número de protocolo e são respondidas nos prazos do art. 19 da LGPD.</p>
+<h4>12. COMO O CONSENTIMENTO É MANIFESTADO E REGISTRADO</h4>
+<p>No site, o consentimento para cookies não essenciais é manifestado pelo clique em “Aceitar” no banner, que oferece com o mesmo destaque a opção “Somente essenciais”. Nas telas de agendamento e de acesso ao portal, o botão “Aceitar e continuar” registra a ciência deste termo, e a autorização para receber lembretes e comunicações é colhida em caixa de seleção própria, desmarcada por padrão. No WhatsApp, o consentimento é manifestado pelo toque no botão “Aceitar e continuar”, exibido com a mensagem de boas-vindas, ou, enquanto a plataforma não oferecer botões, pela resposta “ACEITO”. Em todos os casos o Lamic registra a data, a hora, o canal, o identificador do Usuário (número de telefone, endereço IP ou login) e a versão deste termo vigente no momento da manifestação, o que constitui prova do consentimento para os fins do art. 8º, § 2º, da LGPD.</p>
+<p>O Usuário que não aceitar continua podendo obter informações gerais pelos canais digitais e ser atendido presencialmente nas unidades do Lamic ou pelo telefone fixo do laboratório, sem qualquer prejuízo à realização de seus exames. Nesse caso, o Lamic tratará apenas os dados indispensáveis ao atendimento, com fundamento na tutela da saúde e no cumprimento de obrigação legal, e não enviará lembretes nem comunicações pelos canais digitais.</p>
+<h4>13. MENORES DE IDADE</h4>
+<p>Os canais digitais do Lamic destinam-se a maiores de 18 anos. Dados de crianças e adolescentes somente devem ser informados por seus pais ou responsáveis legais, que, ao fazê-lo, consentem em nome do menor nos termos do art. 14 da LGPD e declaram sua condição de responsável. O Lamic coleta dos menores apenas os dados necessários à sua identificação, à segurança dos exames e ao contato com o responsável.</p>
+<h4>14. ATUALIZAÇÕES DESTE TERMO</h4>
+<p>Este termo poderá ser atualizado para refletir alterações legais, regulatórias ou operacionais. A versão vigente, com a data da última atualização, ficará sempre disponível no site e no link enviado pelo WhatsApp. Alterações relevantes nas finalidades ou nos compartilhamentos serão comunicadas ao Usuário e, quando a base legal for o consentimento, novo consentimento será solicitado.</p>
+</template>
+
+<script src="lib/pdf-lib.min.js"></script>
+<script src="lib/firebase-app-compat.js"></script>
+<script src="lib/firebase-app-check-compat.js"></script>
+<script src="lib/firebase-database-compat.js"></script>
+<script src="comum.js"></script>
+<script src="paciente.js"></script>
+</body>
+</html>

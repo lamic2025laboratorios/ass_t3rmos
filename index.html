@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<!-- Só carrega o que está nesta lista. Não use scripts dentro do HTML: o navegador bloqueia -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' blob: data: https://*.firebaseio.com wss://*.firebaseio.com https://content-firebaseappcheck.googleapis.com https://www.google.com/recaptcha/ https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; frame-src blob: https://www.google.com/recaptcha/; worker-src 'self' blob:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Assinatura de Termos - LAMIC</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- Barra lateral do painel: só aparece com usuário logado (app.js → cabecalho) -->
+<aside class="sb" id="sidebar" aria-label="Menu principal">
+  <div class="sb-topo">
+    <img class="sb-logo" src="img/LAMIC%20BRANCA.png" alt="LAMIC Laboratório">
+    <button type="button" class="sb-ham" id="sbToggle" aria-label="Recolher menu" aria-expanded="true" aria-controls="sidebar"><svg viewBox="0 0 24 24" fill="none" width="18" height="18" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+  </div>
+  <nav class="sb-nav" id="sbNav" aria-label="Painel"></nav>
+  <button type="button" class="sb-conta" id="sbConta" aria-expanded="false" aria-controls="sbMenu"></button>
+</aside>
+<!-- Fora da barra para não serem cortados pelo overflow dela -->
+<div class="sb-menu" id="sbMenu" hidden><button type="button" id="sair"></button></div>
+<div class="sb-tip" id="sbTip" aria-hidden="true" hidden></div>
+<div class="sb-fundo" id="sbFundo"></div>
+
+<div class="main" id="principal">
+<header class="top">
+  <button type="button" class="sb-ham sb-abrir" id="sbAbrir" aria-label="Expandir menu" aria-expanded="false" aria-controls="sidebar"><svg viewBox="0 0 24 24" fill="none" width="18" height="18" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+  <div class="logo">LAMIC<small>LABORATÓRIO</small></div>
+  <div class="sub" id="hsub">Assinatura de termos</div>
+</header>
+
+<!-- As telas do painel são montadas aqui pelo app.js -->
+<div id="app"></div>
+</div>
+
+<script src="lib/pdf-lib.min.js"></script>
+<script src="lib/firebase-app-compat.js"></script>
+<script src="lib/firebase-app-check-compat.js"></script>
+<script src="lib/firebase-auth-compat.js"></script>
+<script src="lib/firebase-database-compat.js"></script>
+<script src="comum.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

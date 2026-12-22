@@ -1,0 +1,42 @@
+# Bloqueia chaves, exportações do banco e documentos.
+# O repositório é público: nunca envie dados de pacientes nem chaves.
+
+# Chaves e senhas
+.env
+.env.*
+*service-account*.json
+*serviceAccount*.json
+*firebase-adminsdk*.json
+*credentials*.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Exportações do banco: bloqueia todo .json, menos as regras de segurança
+*.json
+!regras-database.json
+*.csv
+*.xls
+*.xlsx
+*.sql
+backup*/
+export*/
+
+# Termos assinados e documentos
+*.pdf
+*.PDF
+*.doc
+*.docx
+*.zip
+*.rar
+
+# Registros e arquivos do computador
+*.log
+.firebase/
+node_modules/
+.vscode/
+.claude/
+.DS_Store
+Thumbs.db
+desktop.ini
