@@ -54,8 +54,6 @@ table.tb{width:100%;border-collapse:collapse;font-size:14px;min-width:640px}
 .tb tr:last-child td{border-bottom:0}
 .stc{display:flex;align-items:center;gap:8px}
 .st{display:inline-block;border-radius:999px;padding:4px 12px;font-size:12px;font-weight:700;letter-spacing:.4px}
-.st.pend{background:var(--pendbg);color:var(--pend)}
-.st.ok{background:var(--okbg);color:var(--ok)}
 .ic{width:36px;height:36px;padding:0;border-radius:10px;background:var(--light);color:var(--navy)}
 .ic:hover{background:#D9E6FB}
 .ic.dl{background:var(--ok);color:#fff}
@@ -94,8 +92,6 @@ tr.flash td{animation:flash 2.4s ease-out}
 .filtros input,.filtros select{width:auto;margin:0;min-width:180px;font-size:14.5px;padding:9px 12px}
 .filtros button{padding:9px 16px;font-size:14px}
 .filtros small{margin-left:auto}
-.st.exp{background:#EEEEEE;color:#555}
-.st.can{background:#FDE7E7;color:#B42318}
 .ic.cancel{background:#fff;border:1px solid var(--line);color:var(--mut)}
 .ic.cancel:hover,.ic.cancel.armado{background:#FDE7E7;color:#B42318;border-color:#F5B5B5}
 .stc small{white-space:nowrap}
@@ -363,7 +359,7 @@ img,canvas,iframe{max-width:100%}
   .atend{padding-top:20px;padding-bottom:20px}
   .atend .cols{grid-template-columns:minmax(0,480px) minmax(0,1fr);align-items:stretch}
   .atend .pv{display:flex;flex-direction:column}
-  .atend .pv iframe{flex:1;height:auto;min-height:max(420px,calc(100vh - 100px))}
+  .atend .pv iframe{flex:1;height:auto;min-height:420px}
 }
 
 /* ---------- Paciente: assinatura ---------- */
@@ -382,3 +378,45 @@ body.sig-cheia{overflow:hidden}
 .campo-senha{font-size:26px;font-weight:700;letter-spacing:.35em;text-align:center;text-transform:uppercase}
 .senha-pac{margin:12px 0;font-size:14px}
 .senha-pac b{display:inline-block;margin-left:4px;padding:4px 12px;border-radius:8px;background:var(--light);color:var(--navy);font-size:20px;letter-spacing:.18em}
+
+/* ---------- Etiquetas de status ---------- */
+.st.pend{background:#E3EEFF;color:#1D4ED8}
+.st.ok{background:#DCF5E6;color:#15803D}
+.st.exp{background:#ECEEF1;color:#5B6472}
+.st.can{background:#FDE4E4;color:#B42318}
+
+/* ---------- Histórico embaixo do Gerar link: até 5 linhas, depois rola ---------- */
+.atend .hist{margin-top:16px}
+.hist .lh small{color:var(--mut)}
+.hist-rola{max-height:356px;overflow:auto;border:1px solid var(--line);border-radius:12px}
+.hist-rola .tb{margin:0}
+.hist-rola thead th{position:sticky;top:0;z-index:1;background:#fff;box-shadow:inset 0 -1px 0 var(--line)}
+.hist-rola .tb td{padding-top:9px;padding-bottom:9px}
+.hist-rola .vazio{margin:0;padding:18px}
+@media(max-width:600px){.hist-rola{max-height:70vh}}
+
+/* ---------- Rastreio do termo ---------- */
+.rastreio{max-width:640px}
+.rs-topo{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:4px 0 14px}
+.rs-info{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 16px;margin:0;flex:1}
+.rs-info dt{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
+.rs-info dd{margin:2px 0 0;font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+.rastro{list-style:none;margin:0;padding:0 0 0 18px;border-left:2px solid var(--line)}
+.rastro li{position:relative;padding:0 0 14px 10px}
+.rastro li::before{content:"";position:absolute;left:-25px;top:4px;width:10px;height:10px;border-radius:50%;background:#94A3B8;box-shadow:0 0 0 3px #fff}
+.rastro li.ok::before{background:#16A34A}
+.rastro li.erro::before{background:#DC2626}
+.rastro time{display:block;font-size:12px;color:var(--mut)}
+.rastro b{display:block;font-size:14.5px}
+.rastro small{display:block;color:var(--mut)}
+.rastreio .row{margin-top:12px}
+button.perigo{color:#B42318;border-color:#F5B5B5}
+button.perigo.armado{background:#FDE4E4}
+@media(max-width:600px){.rs-topo{flex-direction:column}.rs-info{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ---------- Verificação "não sou um robô" no login ---------- */
+.desafio{margin:0 0 12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#F8FAFE}
+.desafio p{margin:0 0 8px;font-size:13.5px;color:var(--mut)}
+.des-linha{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.des-linha canvas{border-radius:8px;border:1px solid var(--line)}
+#desIn{margin:0;letter-spacing:.3em;font-weight:700;text-transform:uppercase}

@@ -30,8 +30,11 @@ const LAB = "Peça um novo link ao atendimento do Laboratório LAMIC.";
 /* Situação do link: o banco só mostra isto a quem ainda não digitou o token de acesso */
 async function situacao(token){
   const ler = c => db.ref("termos/" + token + "/" + c).once("value").then(s => s.val());
-  const [status, expiraEm, assinadoEm, tentativas] = await Promise.all(["publico/status", "publico/expiraEm", "publico/assinadoEm", "acesso/n"].map(ler));
-  return {status, expiraEm, assinadoEm, tentativas};
+  const [status, expiraEm, assinadoEm, tentativas, cpfs] = await Promise.all([
+    ...["publico/status", "publico/expiraEm", "publico/assinadoEm", "acesso/n"].map(ler),
+    ler("conferencia/n").catch(() => null)   // regras antigas não liberam esta leitura: link sem conferência de CPF
+  ]);
+  return {status, expiraEm, assinadoEm, tentativas, cpfs};
 }
 /* Mostra o aviso certo quando o link não pode mais ser assinado; devolve true se mostrou */
 function linkEncerrado(s){
@@ -60,6 +63,25 @@ async function abrirSessao(token, codigo){   // devolve {p, sessao} ou {restam}
 }
 const bloqueado = () => aviso("Muitas tentativas", "Por segurança, este link foi bloqueado. " + LAB);
 
+/* CPF de quem assina: o atendimento informou ao gerar o link. Cada conferência é contada no banco
+   (no máximo 5), e o banco só confirma quando o CPF é o mesmo. O CPF esperado nunca vem para esta página. */
+const MAX_CPF = 5;
+let confereCpf = false, cpfConferido = "";
+async function conferirCpf(token, cpf){   // devolve {ok} ou {restam}
+  const ref = db.ref("termos/" + token + "/conferencia"), n = (await ref.child("n").once("value")).val() || 0;
+  if (n >= MAX_CPF) return {restam: 0};
+  await ref.set({n: n + 1, cpf});
+  try { await ref.child("ok").once("value"); return {ok: true}; }
+  catch(e){ if (!semPermissao(e)) throw e; return {restam: MAX_CPF - n - 1}; }
+}
+/* Aparelho, sem dados pessoais: "Android · Chrome" */
+function aparelho(){
+  const u = navigator.userAgent;
+  const so = /iPhone|iPad/.test(u) ? "iPhone/iPad" : /Android/.test(u) ? "Android" : /Windows/.test(u) ? "Windows" : /Mac OS/.test(u) ? "Mac" : "outro sistema";
+  const nav = /SamsungBrowser/.test(u) ? "Samsung Internet" : /Edg\//.test(u) ? "Edge" : /Chrome\//.test(u) ? "Chrome" : /Firefox\//.test(u) ? "Firefox" : /Safari\//.test(u) ? "Safari" : "outro navegador";
+  return so + " · " + nav;
+}
+
 async function iniciar(){
   aviso("Carregando o termo…", "", "espera");
   if (!firebaseOk) return aviso("Não foi possível carregar a página", "Verifique a sua conexão com a internet e abra o link de novo.");
@@ -68,6 +90,9 @@ async function iniciar(){
   let s;
   try { s = await situacao(token); } catch(e){ return aviso("Não foi possível abrir o termo", msgErro(e)); }
   if (linkEncerrado(s)) return;
+  registrarEvento(token, "ABERTO", aparelho());
+  confereCpf = s.cpfs !== null;
+  if (s.cpfs >= MAX_CPF) return bloqueado();
   if (s.tentativas === null){   // link gerado antes de existir o token de acesso
     try { return await telaTermo(token, (await db.ref("termos/" + token + "/publico").once("value")).val(), null, ""); }
     catch(e){ return aviso("Não foi possível abrir o termo", msgErro(e)); }
@@ -83,8 +108,9 @@ async function iniciar(){
     err(""); b.disabled = true; b.textContent = "Conferindo…";
     try {
       const r = await abrirSessao(token, codigo);
-      if (r.p) return await telaTermo(token, r.p, r.sessao, codigo);
-      if (!r.restam) return bloqueado();
+      if (r.p){ registrarEvento(token, "TOKEN_OK", ""); return await telaTermo(token, r.p, r.sessao, codigo); }
+      if (!r.restam){ registrarEvento(token, "BLOQUEADO", "10 tokens incorretos"); return bloqueado(); }
+      registrarEvento(token, "TOKEN_ERRADO", `restam ${r.restam}`);
       err(`Token incorreto. Confira a mensagem do laboratório. ${r.restam === 1 ? "Resta 1 tentativa." : `Restam ${r.restam} tentativas.`}`);
       $("#senha").select();
     } catch(x){
@@ -131,9 +157,34 @@ async function telaTermo(token, p, sessao, codigo){
     scrollTo(0, 0); $(n === 2 ? "#assinT" : "#titulo").focus({preventScroll: true});
     aoGirar();
   };
-  $("#avancar").onclick = () => {
-    const eCpf = vCpf(), eNasc = vNasc();
+  $("#avancar").onclick = async () => {
+    const eCpf = vCpf(), eNasc = vNasc(), b = $("#avancar");
     if (eCpf || eNasc) return $(eCpf ? "#cpf" : "#nasc").focus();
+    const cpf = maskCPF($("#cpf").value);
+    if (confereCpf && cpf !== cpfConferido){
+      if (b.disabled) return;
+      b.disabled = true; b.textContent = "Conferindo o CPF…";
+      try {
+        let r;
+        try { r = await conferirCpf(token, cpf); }
+        catch(e){   // o link foi aberto em outro aparelho: confere o token de novo e tenta mais uma vez
+          if (!semPermissao(e) || !sessao) throw e;
+          const nova = await abrirSessao(token, codigo); if (!nova.p) throw e;
+          sessao = nova.sessao; r = await conferirCpf(token, cpf);
+        }
+        if (!r.ok){
+          if (!r.restam){ registrarEvento(token, "BLOQUEADO", "5 CPFs que não conferem"); return bloqueado(); }
+          registrarEvento(token, "CPF_ERRADO", `restam ${r.restam}`);
+          marcar("#cpf", `Este não é o CPF informado no atendimento. Confira os números. ${r.restam === 1 ? "Resta 1 tentativa." : `Restam ${r.restam} tentativas.`}`);
+          return $("#cpf").focus();
+        }
+        cpfConferido = cpf; registrarEvento(token, "CPF_OK", "");
+      } catch(e){
+        registrarErro("CPF", e);
+        try { if (linkEncerrado(await situacao(token))) return; } catch(_){}
+        return marcar("#cpf", "Não foi possível conferir o CPF. Tente de novo.");
+      } finally { b.disabled = false; b.textContent = "Avançar"; }
+    }
     etapa(2);
   };
   $("#voltar").onclick = () => etapa(1);
@@ -157,6 +208,7 @@ async function telaTermo(token, p, sessao, codigo){
     const err = s => { $("#err").textContent = s; };
     const cpf = $("#cpf").value, nasc = $("#nasc").value, eCpf = vCpf(), eNasc = vNasc();
     if (eCpf || eNasc) return etapa(1);
+    if (confereCpf && maskCPF(cpf) !== cpfConferido) return etapa(1);   // mudou o CPF depois de conferido
     if (pad.vazio()) return err("Desenhe sua assinatura no quadro.");
     if (!$("#aceite").checked) return err("Marque a confirmação de que leu e concorda com o termo.");
     if (!doSistema && !$("#aceitePriv").checked) return err("Marque a confirmação de que leu e concorda com o Aviso de Privacidade.");
@@ -180,7 +232,8 @@ async function telaTermo(token, p, sessao, codigo){
         ["termos/" + token + "/assinatura"]: {cpf: r.cpf, nascimento: nasc, ip: r.ip, dispositivo: r.dispositivo,
           hashConteudo: r.hash, hashModelo, hashPdf, registradoEm: TS(), ...(sessao ? {sessao} : {})},
         ["assinaturas/" + token]: {png: r.assinatura},
-        ["auditoria/" + chaveAud]: {em: TS(), evento: "ASSINADO", uid: "paciente", nome: "paciente", token, pedido: p.pedido, unidade: p.unidade, detalhe: "Hash do PDF: " + hashPdf}
+        ["auditoria/" + chaveAud]: {em: TS(), evento: "ASSINADO", uid: "paciente", nome: "paciente", token, pedido: p.pedido, unidade: p.unidade, detalhe: "Hash do PDF: " + hashPdf},
+        ["termos/" + token + "/eventos/" + chaveAud]: {em: TS(), tipo: "ASSINADO", detalhe: aparelho()}
       });
       try { await enviar(); }
       catch(e){   // o link foi aberto em outro aparelho depois: confere o token de novo e tenta mais uma vez
@@ -192,6 +245,7 @@ async function telaTermo(token, p, sessao, codigo){
       concluido(r, copia);
     } catch(e){
       registrarErro("assinatura", e);
+      registrarEvento(token, "ASSINATURA_FALHOU", String((e && (e.code || e.name)) || "erro").slice(0, 60));
       if (semPermissao(e)){ try { if (linkEncerrado(await situacao(token))) return; } catch(_){} }
       err(semPermissao(e) ? "O banco não aceitou a assinatura. Recarregue a página e tente de novo." : "Não foi possível concluir: " + msgErro(e));
       enviando = false; b.disabled = !aceitou(); b.textContent = "Assinar";

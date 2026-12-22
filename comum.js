@@ -22,8 +22,8 @@ const CONFIG = {
   // Endereço público do sistema, usado nos links enviados ao paciente.
   // Ex.: "https://laboratoriolamic.github.io/Dados/termos/"  ·  Vazio = usa o endereço atual
   LINK_BASE: "",
-  VALIDADE_DIAS: 7,       // dias para o paciente assinar
-  INATIVIDADE_MIN: 30,    // minutos parado até o painel sair sozinho
+  VALIDADE_HORAS: 24,     // horas para o paciente assinar (as regras do banco também limitam a 24 h)
+  INATIVIDADE_MIN: 120,    // minutos parado até o painel sair sozinho
   // App Check: chave do SITE do reCAPTCHA v3 (é pública; a chave SECRETA vai só no console do Firebase). Vazio = desligado
   RECAPTCHA_CHAVE: "",
   EMULADOR: false         // true só para testes locais com o Firebase Emulator
@@ -125,6 +125,7 @@ const ICON = {
   link: svgI('<path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/>'),
   ref:  svgI('<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>'),
   alert:svgI('<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5"/><path d="M12 16.2v.3"/>'),
+  olho: svgI('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
   hist: svgI('<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4v4.5h4.5"/><path d="M12 7.5V12l3 2"/>'),
   file: svgI('<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>'),
   chart:svgI('<path d="M4 4v16h16"/><path d="M9 16v-4"/><path d="M13 16V8"/><path d="M17 16v-6"/>'),
@@ -150,6 +151,8 @@ const agoraServidor = () => Date.now() + offsetServidor;     // hora do servidor
 const TS = () => firebase.database.ServerValue.TIMESTAMP;    // carimbo de hora gravado pelo próprio servidor
 const aleatorioHex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, "0")).join("");
 const statusReal = p => (p.status === "PENDENTE" && p.expiraEm < agoraServidor()) ? "EXPIRADO" : p.status;
+/* Rastreio do termo: cada passo fica em termos/{token}/eventos (o painel mostra no botão do olho) */
+const registrarEvento = (token, tipo, detalhe = "") => db.ref("termos/" + token + "/eventos").push({em: TS(), tipo, detalhe: String(detalhe).slice(0, 200)}).catch(() => {});
 /* Console: só o local e o código do erro, nunca dados do paciente nem o token */
 const registrarErro = (onde, e) => console.warn(onde + ": " + ((e && (e.code || e.name)) || "erro"));
 function msgErro(e){

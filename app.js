@@ -22,7 +22,6 @@ function auditar(evento, t = {}, detalhe = ""){
    ===================================================== */
 let cfgGeral = {}, modelosBanco = {}, cfgLiberada = false, pararConfig = () => {};
 const pedidoObrigatorio = () => cfgGeral.pedidoObrigatorio !== false;
-const validadeDias = () => Math.min(30, Math.max(1, Math.round(Number(cfgGeral.validadeDias) || CONFIG.VALIDADE_DIAS)));
 const unidadesAtivas = () => UNIDADES.filter(u => u[2] !== false);
 const todosModelos = () => {
   const l = Object.entries(MODELOS).map(([id, m]) => Object.assign({id, padrao: true, ativo: cfgGeral.termoPadraoAtivo !== false}, m));
@@ -104,12 +103,43 @@ function erroAuth(e){
   const c = e && e.code || "";
   if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(c)) return "Usuário ou senha incorretos.";
   if (/too-many-requests/.test(c)) return "Muitas tentativas. Aguarde alguns minutos e tente de novo.";
-  if (/weak-password/.test(c)) return "Senha fraca: use pelo menos 6 caracteres.";
+  if (/weak-password|password-does-not-meet/.test(c)) return REGRA_SENHA;
   if (/email-already-in-use/.test(c)) return "Este usuário já existe.";
   if (/requires-recent-login/.test(c)) return "Por segurança, saia e entre de novo antes de trocar a senha.";
   if (/network/.test(c)) return "Sem conexão com a internet.";
   return "Não foi possível concluir (" + (c || (e && e.message)) + ").";
 }
+
+/* Senha da equipe: 8 caracteres ou mais, com número e caractere especial */
+const REGRA_SENHA = "A senha precisa ter pelo menos 8 caracteres, com pelo menos 1 número e 1 caractere especial (ex.: ! @ # $ %).";
+const senhaForte = s => String(s).length >= 8 && /\d/.test(s) && /[^A-Za-z0-9]/.test(s);
+
+/* Tentativas de login: 3 erros pedem a verificação; 5 erros bloqueiam o usuário por 30 minutos.
+   A contagem fica no banco (vale em qualquer computador). Para um usuário que não existe, conta só
+   neste navegador, para a tela se comportar igual e não revelar quais usuários existem. */
+const LOGIN_DESAFIO = 3, LOGIN_MAX = 5, LOGIN_BLOQUEIO_MIN = 30;
+const chaveFalha = u => "lamic_falhas_" + u;
+function falhasLocais(u){ try { return JSON.parse(sessionStorage.getItem(chaveFalha(u))) || {n: 0}; } catch(e){ return {n: 0}; } }
+function lerFalhas(u, l){ const a = (l && l.falhas) || {n: 0}, b = falhasLocais(u), f = (a.n || 0) >= (b.n || 0) ? a : b; return {n: f.n || 0, ate: f.ate || 0}; }
+async function gravarFalhas(u, l, f){
+  try { if (f.n) sessionStorage.setItem(chaveFalha(u), JSON.stringify(f)); else sessionStorage.removeItem(chaveFalha(u)); } catch(e){}
+  if (l && l.uid) await db.ref(chaveLogin(u) + "/falhas").set(f).catch(e => registrarErro("tentativas de login", e));
+}
+const minutosAte = ms => Math.max(1, Math.ceil((ms - agoraServidor()) / 60000));
+
+/* Verificação "não sou um robô": código desenhado com ruído, que a pessoa digita */
+function novoDesafio(){
+  const cv = $("#desCv"); if (!cv) return;
+  let s = ""; const letras = LETRAS_SENHA + NUMEROS_SENHA;
+  while (s.length < 5){ const n = crypto.getRandomValues(new Uint8Array(1))[0]; if (n < 248) s += letras[n % 31]; }
+  cv.dataset.c = s; $("#desIn").value = "";
+  const x = cv.getContext("2d"), w = cv.width, h = cv.height, r = n => Math.random() * n;
+  x.clearRect(0, 0, w, h); x.fillStyle = "#E8F0FD"; x.fillRect(0, 0, w, h);
+  for (let i = 0; i < 6; i++){ x.strokeStyle = `rgba(11,42,91,${.15 + r(.25)})`; x.lineWidth = 1 + r(2); x.beginPath(); x.moveTo(r(w), r(h)); x.bezierCurveTo(r(w), r(h), r(w), r(h), r(w), r(h)); x.stroke(); }
+  [...s].forEach((c, i) => { x.save(); x.translate(18 + i * 30, 34 + r(10) - 5); x.rotate(r(.7) - .35); x.font = `700 ${26 + r(6)}px Sora, sans-serif`; x.fillStyle = "#0B2A5B"; x.fillText(c, 0, 0); x.restore(); });
+  for (let i = 0; i < 40; i++){ x.fillStyle = `rgba(11,42,91,${r(.5)})`; x.fillRect(r(w), r(h), 2, 2); }
+}
+const desafioOk = () => $("#desafio").hidden || $("#desIn").value.trim().toUpperCase() === $("#desCv").dataset.c;
 
 async function telaLogin(){
   $("#app").innerHTML = `<main class="wrap narrow"><section class="card login"><p class="vazio">Carregando…</p></section></main>`;
@@ -117,30 +147,59 @@ async function telaLogin(){
   try { configurado = (await db.ref("config/configurado").once("value")).val() === true; } catch(e){}
   if (!configurado) return telaPrimeiroAcesso();
   $("#app").innerHTML = `
-  <main class="wrap narrow"><section class="card login">
+  <main class="wrap narrow"><form class="card login" id="fLogin" novalidate>
     <h2>Entrar</h2>
     <p class="hint" style="margin-top:-6px">Painel de termos do atendimento LAMIC.</p>
     <label>Usuário <input id="lg" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
     <label>Senha <input id="pw" type="password" autocomplete="current-password"></label>
+    <div class="desafio" id="desafio" hidden>
+      <p>Confirme que você não é um robô: digite o código abaixo.</p>
+      <div class="des-linha"><canvas id="desCv" width="170" height="52" role="img" aria-label="Código de verificação em imagem"></canvas><button type="button" class="ic" id="desNovo" title="Trocar o código" aria-label="Trocar o código">${ICON.ref}</button></div>
+      <input id="desIn" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Código de verificação">
+    </div>
     <div class="err" id="err" role="alert">${esc(msgLogin)}</div>
     <button id="entrar" class="full">Entrar</button>
     <p class="hint" style="text-align:center;margin:12px 0 0">Esqueceu a senha? Peça ao administrador do sistema uma nova senha.</p>
-  </section></main>`;
+  </form></main>`;
   msgLogin = "";
-  const entrar = async () => {
-    const b = $("#entrar"), err = $("#err"), usuario = normUsuario($("#lg").value);
-    err.textContent = "";
-    if (!usuario || !$("#pw").value){ err.textContent = "Informe usuário e senha."; return; }
-    b.disabled = true; b.textContent = "Entrando…";
-    try {
-      const l = usuarioValido(usuario) ? (await db.ref(chaveLogin(usuario)).once("value")).val() : null;
-      if (!l || !l.email) throw {code: "auth/invalid-credential"};
-      try { sessionStorage.setItem("lamic_login_novo", "1"); } catch(e){}
-      await auth.signInWithEmailAndPassword(l.email, $("#pw").value);
-    } catch(e){ err.textContent = erroAuth(e); b.disabled = false; b.textContent = "Entrar"; }
+  const mostrarDesafio = sim => { const novo = sim && $("#desafio").hidden; $("#desafio").hidden = !sim; if (novo) novoDesafio(); };
+  $("#desNovo").onclick = novoDesafio;
+  $("#lg").onchange = async () => {   // ao escolher o usuário, já mostra a verificação se ele estiver com 3 erros
+    const u = normUsuario($("#lg").value); if (!usuarioValido(u)) return;
+    try { const l = (await db.ref(chaveLogin(u)).once("value")).val(); mostrarDesafio(lerFalhas(u, l).n >= LOGIN_DESAFIO); } catch(e){}
   };
-  $("#entrar").onclick = entrar;
-  $("#pw").onkeydown = e => { if (e.key === "Enter") entrar(); };
+  $("#fLogin").onsubmit = async ev => {
+    ev.preventDefault();
+    const b = $("#entrar"), err = $("#err"), usuario = normUsuario($("#lg").value), senha = $("#pw").value;
+    if (b.disabled) return;
+    err.textContent = "";
+    if (!usuario || !senha){ err.textContent = "Informe usuário e senha."; return; }
+    b.disabled = true; b.textContent = "Entrando…";
+    let l = null, f = {n: 0};
+    try {
+      l = usuarioValido(usuario) ? (await db.ref(chaveLogin(usuario)).once("value")).val() : null;
+      f = lerFalhas(usuario, l);
+      if (f.ate && f.ate > agoraServidor()) throw {bloqueio: f.ate};
+      if (f.ate){ f = {n: 0}; await gravarFalhas(usuario, l, f); }   // o bloqueio de 30 minutos já passou
+      if (f.n >= LOGIN_DESAFIO && !desafioOk()){ mostrarDesafio(true); throw {robo: true}; }
+      if (!l || !l.email) throw {code: "auth/invalid-credential"};
+      try { sessionStorage.setItem("lamic_login_novo", "1"); if (senhaForte(senha)) sessionStorage.removeItem("lamic_trocar_senha"); else sessionStorage.setItem("lamic_trocar_senha", "1"); } catch(e){}
+      await auth.signInWithEmailAndPassword(l.email, senha);
+      try { sessionStorage.removeItem(chaveFalha(usuario)); } catch(e){}
+    } catch(e){
+      if (e && e.bloqueio) err.textContent = `Usuário bloqueado por excesso de tentativas. Tente de novo em ${minutosAte(e.bloqueio)} minuto${minutosAte(e.bloqueio) > 1 ? "s" : ""}.`;
+      else if (e && e.robo) err.textContent = $("#desIn").value ? "Código de verificação incorreto. Tente o novo código." : "Digite o código de verificação.";
+      else if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(e && e.code || "")){
+        const n = f.n + 1, novo = n >= LOGIN_MAX ? {n: LOGIN_MAX, ate: Math.round(agoraServidor()) + LOGIN_BLOQUEIO_MIN * 60000} : {n};
+        await gravarFalhas(usuario, l, novo);
+        err.textContent = n >= LOGIN_MAX ? `Usuário ou senha incorretos. Por segurança, este usuário ficou bloqueado por ${LOGIN_BLOQUEIO_MIN} minutos.`
+          : `Usuário ou senha incorretos. ${LOGIN_MAX - n === 1 ? "Resta 1 tentativa" : `Restam ${LOGIN_MAX - n} tentativas`} antes do bloqueio de ${LOGIN_BLOQUEIO_MIN} minutos.`;
+        $("#pw").value = "";
+      } else err.textContent = erroAuth(e);
+      if (e && e.robo) novoDesafio(); else if (!$("#desafio").hidden || f.n + 1 >= LOGIN_DESAFIO) { mostrarDesafio(true); novoDesafio(); }
+      b.disabled = false; b.textContent = "Entrar";
+    }
+  };
   $("#lg").focus();
 }
 
@@ -153,7 +212,7 @@ function telaPrimeiroAcesso(){
     <label>Seu nome <input id="pnome" autocomplete="name" placeholder="Ex.: Felipe Santana (TI)"></label>
     <label>Usuário <input id="pusr" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ex.: felipe"></label>
     <small class="hint" style="display:block;margin:-8px 0 12px">Letras minúsculas, números, ponto, traço ou _ (3 a 30).</small>
-    <label>Senha <input id="psen" type="password" autocomplete="new-password" placeholder="mínimo 6 caracteres"></label>
+    <label>Senha <input id="psen" type="password" autocomplete="new-password" placeholder="8+ caracteres, com número e símbolo"></label>
     <label>Repita a senha <input id="psen2" type="password" autocomplete="new-password"></label>
     <div class="err" id="err" role="alert"></div>
     <button id="pcriar" class="full">Criar administrador e entrar</button>
@@ -164,7 +223,7 @@ function telaPrimeiroAcesso(){
     const nome = $("#pnome").value.trim(), usuario = normUsuario($("#pusr").value), senha = $("#psen").value;
     if (!nome) return err("Informe seu nome.");
     if (!usuarioValido(usuario)) return err("Usuário inválido. Use 3 a 30 letras minúsculas, números, ponto, traço ou _.");
-    if (senha.length < 6) return err("A senha precisa ter pelo menos 6 caracteres.");
+    if (!senhaForte(senha)) return err(REGRA_SENHA);
     if (senha !== $("#psen2").value) return err("As duas senhas não são iguais.");
     err(""); b.disabled = true; b.textContent = "Criando…";
     emConfiguracao = true;
@@ -194,6 +253,7 @@ function telaPrimeiroAcesso(){
 async function aoMudarLogin(u){
   if (emConfiguracao) return;
   usuarioFb = u; perfil = null; pararConfig();
+  if (!u && $("#trocaSenha")) $("#trocaSenha").remove();
   ultimoUso = Date.now();
   if (u){
     try {
@@ -201,13 +261,15 @@ async function aoMudarLogin(u){
       if (p && p.ativo === true && !p.substituido) perfil = p;
       else { msgLogin = "Seu usuário não tem acesso liberado ao painel. Fale com o administrador."; await auth.signOut(); return; }
       let novo = false; try { novo = sessionStorage.getItem("lamic_login_novo") === "1"; sessionStorage.removeItem("lamic_login_novo"); } catch(e){}
-      if (novo) auditar("LOGIN");
+      if (novo){ auditar("LOGIN"); db.ref(chaveLogin(p.usuario) + "/falhas").set({n: 0}).catch(() => {}); }   // zera as tentativas erradas
       await ouvirConfig();
       if (usuarioFb !== u) return;   // saiu enquanto carregava
     } catch(e){ msgLogin = "Não foi possível carregar seu perfil: " + msgErro(e); await auth.signOut(); return; }
   }
   authPronto = true;
   rota();
+  let trocar = false; try { trocar = sessionStorage.getItem("lamic_trocar_senha") === "1"; } catch(e){}
+  if (u && perfil && trocar) abrirTrocaSenha(true);
 }
 
 /* Sai sozinho depois de um tempo sem uso (computador compartilhado no balcão) */
@@ -224,30 +286,33 @@ setInterval(sessaoVencida, 15000);
 document.addEventListener("visibilitychange", sessaoVencida);   // o relógio pode ter parado com a aba escondida
 
 /* Cada usuário troca a própria senha (pede a senha atual) */
-function abrirTrocaSenha(){
+function abrirTrocaSenha(obrigatoria){
   if ($("#trocaSenha")) return;
   const d = document.createElement("div");
   d.id = "trocaSenha"; d.className = "modal";
   d.innerHTML = `<div class="card modal-c" role="dialog" aria-modal="true" aria-labelledby="tsT">
-    <h2 id="tsT">Alterar minha senha</h2>
+    <h2 id="tsT">${obrigatoria ? "Crie uma senha nova" : "Alterar minha senha"}</h2>
+    ${obrigatoria ? `<p class="hint">Sua senha atual não segue a regra de segurança. ${REGRA_SENHA}</p>` : ""}
     <label>Senha atual <input id="tsAt" type="password" autocomplete="current-password"></label>
-    <label>Nova senha <input id="tsN1" type="password" autocomplete="new-password" placeholder="mínimo 6 caracteres"></label>
+    <label>Nova senha <input id="tsN1" type="password" autocomplete="new-password" placeholder="8+ caracteres, com número e símbolo"></label>
     <label>Repita a nova senha <input id="tsN2" type="password" autocomplete="new-password"></label>
     <div class="err" id="tsErr" role="alert"></div>
-    <div class="row"><button id="tsOk">Salvar nova senha</button><button class="sec" id="tsX">Cancelar</button></div></div>`;
+    <div class="row"><button id="tsOk">Salvar nova senha</button>${obrigatoria ? "" : '<button class="sec" id="tsX">Cancelar</button>'}</div></div>`;
   document.body.appendChild(d);
   const fechar = () => d.remove();
-  $("#tsX").onclick = fechar; d.onclick = e => { if (e.target === d) fechar(); };
+  if (!obrigatoria){ $("#tsX").onclick = fechar; d.onclick = e => { if (e.target === d) fechar(); }; }
   $("#tsAt").focus();
   $("#tsOk").onclick = async () => {
     const err = m => { $("#tsErr").textContent = m; }, b = $("#tsOk"), n1 = $("#tsN1").value;
-    if (n1.length < 6) return err("A nova senha precisa ter pelo menos 6 caracteres.");
+    if (!senhaForte(n1)) return err(REGRA_SENHA);
+    if (n1 === $("#tsAt").value) return err("A nova senha precisa ser diferente da atual.");
     if (n1 !== $("#tsN2").value) return err("As duas senhas novas não são iguais.");
     b.disabled = true;
     try {
       const u = auth.currentUser;
       await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email, $("#tsAt").value));
       await u.updatePassword(n1);
+      try { sessionStorage.removeItem("lamic_trocar_senha"); } catch(_){}
       fechar(); toast("Senha alterada");
     } catch(e){ err(erroAuth(e)); b.disabled = false; }
   };
@@ -405,7 +470,7 @@ function telaAtendimento(){
   $("#conteudo").innerHTML = `
     <div class="cols">
       <section class="card">
-        <div class="lh"><h2>Novo termo</h2><button class="sec" id="abreHist">${ICON.hist} Histórico</button></div>
+        <h2>Novo termo</h2>
         <label>Modelo do termo
           <select id="modelo"></select></label>
         <div class="grid2">
@@ -414,6 +479,8 @@ function telaAtendimento(){
             <select id="unidade" ${fixa ? "disabled" : ""}></select></label>
         </div>
         <div class="unit-hint"><small id="uhint">${fixa ? "Seu usuário gera links só para a sua unidade." : "A unidade é preenchida pelos 2 primeiros dígitos do pedido."}</small></div>
+        <label>CPF de quem vai assinar <input id="cpfAss" inputmode="numeric" autocomplete="off" placeholder="000.000.000-00"></label>
+        <div class="unit-hint"><small>Paciente menor de idade: CPF do responsável. O termo só é aceito com este CPF.</small></div>
         <div class="err" id="err" role="alert"></div>
         <button id="gerar" class="full">${ICON.link} Gerar link</button>
         <div id="res"></div>
@@ -423,6 +490,13 @@ function telaAtendimento(){
         <iframe id="pdfv" title="Prévia do termo em PDF"></iframe>
       </section>
     </div>
+    <section class="card hist">
+      <div class="lh"><h2>Histórico de hoje</h2><small id="hSub"></small></div>
+      <div class="filtros"><input id="hBusca" placeholder="Pedido ou ID do documento" aria-label="Buscar por pedido ou ID">
+        <select id="hStatus" aria-label="Status"><option value="">Todos os status</option>${Object.keys(ROT_STATUS).map(s => `<option value="${s}">${NOME_STATUS[s]}</option>`).join("")}</select></div>
+      <div id="hLista" class="hist-rola"></div>
+      <p class="hint">Recomeça vazio todos os dias. Os termos de outros dias ficam em <a href="#configuracoes/dados">Configurações → Dados</a>.</p>
+    </section>
 `;
   preencherAtendimento();
   $("#modelo").onchange = mostrarPrevia;
@@ -434,11 +508,13 @@ function telaAtendimento(){
     if (x){ $("#unidade").value = x[0]; $("#uhint").textContent = `Unidade identificada pelo pedido: ${x[0]} – ${x[1]}.`; }
     else $("#uhint").textContent = "Não reconheci a unidade pelos 2 primeiros dígitos. Selecione manualmente.";
   };
-  $("#pedido").onkeydown = e => { if (e.key === "Enter") gerarLink(); };
+  $("#cpfAss").oninput = e => { e.target.value = maskCPF(e.target.value); };
+  $("#pedido").onkeydown = $("#cpfAss").onkeydown = e => { if (e.key === "Enter") gerarLink(); };
   $("#gerar").onclick = gerarLink;
-  $("#abreHist").onclick = abrirHistorico;
+  $("#hBusca").oninput = $("#hStatus").onchange = () => desenharHistorico();
+  $("#hLista").onclick = e => acaoTermo(e, termosHoje);
   ouvirHoje();
-  const relogio = setInterval(() => { if (hojeISO() !== diaHoje) ouvirHoje(); else desenharHistorico(); }, 60000);   // vira o dia e atualiza "EXPIRADO"
+  const relogio = setInterval(() => { if (hojeISO() !== diaHoje) ouvirHoje(); else desenharHistorico(); }, 60000);   // vira o dia e atualiza "Expirado"
   desligar.push(() => { clearInterval(relogio); if (consultaHoje) consultaHoje.off(); consultaHoje = null; });
 }
 
@@ -469,21 +545,23 @@ async function mostrarPrevia(){
 
 async function gerarLink(){
   const err = m => { $("#err").textContent = m; }, b = $("#gerar");
-  const modelo = $("#modelo").value, pedido = digits($("#pedido").value), unidade = $("#unidade").value;
+  const modelo = $("#modelo").value, pedido = digits($("#pedido").value), unidade = $("#unidade").value, cpf = $("#cpfAss").value;
   if (!modelo) return err("Nenhum termo ativo. Peça ao administrador para ativar um termo.");
   if (pedido && pedido.length < 4) return err("Número do pedido incompleto: use pelo menos 4 dígitos.");
   if (!pedido && pedidoObrigatorio()) return err("Informe o número do pedido.");
   if (!unidade) return err("Selecione a unidade.");
+  if (!digits(cpf)) return err("Informe o CPF de quem vai assinar.");
+  if (!cpfValido(cpf)) return err("CPF inválido. Confira os números.");
   err(""); b.disabled = true; b.innerHTML = "Gerando…";
   try {
-    const token = aleatorioHex(20), senha = gerarSenha(), id = aleatorioHex(5).toUpperCase(), agora = Math.round(agoraServidor()), dias = validadeDias();
-    const publico = {id, modelo, pedido, unidade, criadoEm: TS(), expiraEm: agora + dias * 864e5, status: "PENDENTE"};
+    const token = aleatorioHex(20), senha = gerarSenha(), id = aleatorioHex(5).toUpperCase(), agora = Math.round(agoraServidor());
+    const publico = {id, modelo, pedido, unidade, criadoEm: TS(), expiraEm: agora + CONFIG.VALIDADE_HORAS * 36e5, status: "PENDENTE"};
     if (cfgLiberada) publico.unidadeNome = UNIDADES.find(u => u[0] === unidade)[1];   // o PDF assinado não muda se a unidade for renomeada
     await db.ref("termos/" + token).set({
       uc: unidade + "_" + agora,
       up: unidade + "_" + pedido,
       criadoPor: {uid: usuarioFb.uid, nome: String(perfil.nome).slice(0, 80)},
-      senha, acesso: {n: 0},
+      senha, acesso: {n: 0}, cpfEsperado: maskCPF(cpf), conferencia: {n: 0},
       publico
     });
     auditar("LINK_GERADO", {token, pedido, unidade}, nomeModelo(modelo));
@@ -498,16 +576,16 @@ async function gerarLink(){
         <button class="sec" id="cpLink">Copiar só o link</button>
         <a class="btn sec" href="${esc(link)}" target="_blank" rel="noopener">${ICON.open} Testar como paciente</a>
       </div>
-      <p class="hint">Cole a mensagem no WhatsApp do paciente. Sem o token ele não abre o termo. O link vale ${dias} dia${dias > 1 ? "s" : ""} e só pode ser assinado uma vez.</p></div>`;
-    $("#cpLink").onclick = async () => { await copiar(link); $("#cpLink").textContent = "Link copiado"; };
-    $("#cpMsg").onclick  = async () => { await copiar(msg);  $("#cpMsg").textContent = "Mensagem copiada"; };
-    $("#pedido").value = "";
+      <p class="hint">Cole a mensagem no WhatsApp do paciente. Sem o token ele não abre o termo, e só assina com o CPF informado. O link vale ${CONFIG.VALIDADE_HORAS} horas e só pode ser assinado uma vez.</p></div>`;
+    $("#cpLink").onclick = async () => { await copiar(link); $("#cpLink").textContent = "Link copiado"; registrarEvento(token, "COPIADO", "só o link, por " + perfil.nome); };
+    $("#cpMsg").onclick  = async () => { await copiar(msg);  $("#cpMsg").textContent = "Mensagem copiada"; registrarEvento(token, "COPIADO", "mensagem com token, por " + perfil.nome); };
+    $("#pedido").value = ""; $("#cpfAss").value = "";
     if (perfil.unidade === "TODAS"){ $("#unidade").value = ""; $("#uhint").textContent = "A unidade é preenchida pelos 2 primeiros dígitos do pedido."; }
   } catch(e){ err(/permission/i.test(String(e && (e.code || e.message))) ? "O banco recusou o link. Verifique se as regras novas (regras-database.json) foram publicadas no Firebase." : "Não foi possível gerar o link: " + msgErro(e)); }
   b.disabled = false; b.innerHTML = `${ICON.link} Gerar link`;
 }
 
-/* ---------- Histórico do dia (janela do Atendimento) ----------
+/* ---------- Histórico do dia (embaixo do Gerar link) ----------
    Só os links gerados hoje; vira sozinho à meia-noite. O restante fica em Configurações → Dados. */
 let consultaHoje = null, diaHoje = "", termosHoje = [], estadoLista = new Map();
 function ouvirHoje(){
@@ -524,28 +602,9 @@ function ouvirHoje(){
     arr.forEach(t => estadoLista.set(t.token, t.publico.status));
     if (novos.length) toast(novos[0].publico.pedido ? `Pedido ${novos[0].publico.pedido} assinado` : "Termo assinado");
     termosHoje = arr; desenharHistorico(new Set(novos.map(t => t.token)));
+    if ($("#rastreio")) atualizarRastreio();
   }, e => { const el = $("#hLista"); if (el) el.innerHTML = `<p class="vazio erro">${esc(msgErro(e))}</p>`; });
   desenharHistorico();
-}
-function abrirHistorico(){
-  if ($("#historico")) return;
-  const d = document.createElement("div"), botao = document.activeElement;
-  d.id = "historico"; d.className = "modal";
-  d.innerHTML = `<div class="card modal-c modal-g" role="dialog" aria-modal="true" aria-labelledby="hT">
-    <div class="lh"><div><h2 id="hT">Histórico de hoje</h2><small id="hSub"></small></div><button class="ic" id="hX" title="Fechar" aria-label="Fechar">${ICON.x}</button></div>
-    <div class="filtros"><input id="hBusca" placeholder="Pedido ou ID do documento" aria-label="Buscar por pedido ou ID">
-      <select id="hStatus" aria-label="Status"><option value="">Todos os status</option>${Object.keys(ROT_STATUS).map(s => `<option>${s}</option>`).join("")}</select></div>
-    <div id="hLista" class="modal-rola"></div>
-    <p class="hint">Recomeça vazio todos os dias. Os termos de outros dias ficam em <a href="#configuracoes/dados">Configurações → Dados</a>.</p></div>`;
-  document.body.appendChild(d);
-  const tecla = e => { if (e.key === "Escape") fechar(); };
-  const fechar = () => { d.remove(); document.removeEventListener("keydown", tecla); if (botao && botao.isConnected) botao.focus(); };
-  document.addEventListener("keydown", tecla);
-  desligar.push(() => { if (d.isConnected) fechar(); });   // ao trocar de tela, a janela fecha junto
-  $("#hX").onclick = fechar; d.onclick = e => { if (e.target === d) fechar(); };
-  $("#hBusca").oninput = $("#hStatus").onchange = () => desenharHistorico();
-  $("#hLista").onclick = e => acaoTermo(e, termosHoje);
-  desenharHistorico(); $("#hX").focus();
 }
 function desenharHistorico(flash = new Set()){
   const el = $("#hLista"); if (!el) return;
@@ -554,32 +613,95 @@ function desenharHistorico(flash = new Set()){
   const as = termosHoje.filter(t => t.publico.status === "ASSINADO").length;
   $("#hSub").textContent = `${diaHoje.split("-").reverse().join("/")} · ${termosHoje.length} gerado${termosHoje.length === 1 ? "" : "s"} · ${as} assinado${as === 1 ? "" : "s"}`;
   el.innerHTML = !l.length ? `<p class="vazio">${termosHoje.length ? "Nenhum termo neste filtro." : "Nenhum termo gerado hoje."}</p>`
-    : `<div class="tbw"><table class="tb"><thead><tr><th>Pedido</th><th>Termo</th><th>Unidade</th><th>Gerado</th><th>Status</th><th>Ações</th></tr></thead><tbody>${l.map(t => {
+    : `<table class="tb"><thead><tr><th>Pedido</th><th>Termo</th><th>UC</th><th>Gerado</th><th>Status</th><th>Ações</th></tr></thead><tbody>${l.map(t => {
       const p = t.publico;
-      return `<tr data-token="${esc(t.token)}" class="${flash.has(t.token) ? "flash" : ""}"><td><b>${esc(p.pedido || "Sem nº")}</b><br><small>${esc(p.id)}</small></td><td>${esc(nomeModelo(p.modelo))}</td><td>${esc(nomeUnidade(p.unidade))}</td>
-        <td>${esc(fmtHora(p.criadoEm))}<br><small>${esc(t.criadoPor ? t.criadoPor.nome : "")}</small></td><td>${statusTermo(t)}</td><td>${acoesTermo(t)}</td></tr>`; }).join("")}</tbody></table></div>`;
+      return `<tr data-token="${esc(t.token)}" class="${flash.has(t.token) ? "flash" : ""}"><td><b>${esc(p.pedido || "Sem nº")}</b><br><small>${esc(p.id)}</small></td><td>${esc(nomeModelo(p.modelo))}</td><td>${esc(p.unidade)}</td>
+        <td>${esc(fmtHora(p.criadoEm))}<br><small>${esc(t.criadoPor ? t.criadoPor.nome : "")}</small></td><td>${tagStatus(t)}</td><td>${acoesTermo(t)}</td></tr>`; }).join("")}</tbody></table>`;
 }
 
 /* Status e botões de um termo: usados no Histórico e em Configurações → Dados */
 const ROT_STATUS = {PENDENTE: "pend", ASSINADO: "ok", EXPIRADO: "exp", CANCELADO: "can"};
+const NOME_STATUS = {PENDENTE: "Pendente", ASSINADO: "Assinado", EXPIRADO: "Expirado", CANCELADO: "Cancelado"};
+const tagStatus = t => { const st = statusReal(t.publico); return `<span class="st ${ROT_STATUS[st] || ""}">${esc(NOME_STATUS[st] || st)}</span>`; };
 function statusTermo(t){
   const p = t.publico, st = statusReal(p), c = t.cancelamento;
   const quando = st === "ASSINADO" ? fmt(p.assinadoEm) : st === "CANCELADO" ? (c ? fmt(c.em) + " · " + c.nome : "") : st === "EXPIRADO" ? "venceu " + fmt(p.expiraEm) : t.abertoEm ? "aberto pelo paciente " + fmt(t.abertoEm) : "ainda não aberto";
-  return `<span class="st ${ROT_STATUS[st] || ""}">${esc(st)}</span><br><small>${esc(quando)}</small>`;
+  return `${tagStatus(t)}<br><small>${esc(quando)}</small>`;
 }
 function acoesTermo(t){
-  const st = statusReal(t.publico), id = esc(t.publico.id);
-  if (st === "ASSINADO") return `<div class="stc"><button class="ic dl" data-act="dl" title="Baixar PDF assinado" aria-label="Baixar PDF assinado do documento ${id}">${ICON.dl}</button></div>`;
-  if (st !== "PENDENTE") return "";
-  return `<div class="stc"><button class="ic" data-act="copy" title="Copiar mensagem com link e token" aria-label="Copiar mensagem do documento ${id}">${ICON.copy}</button><a class="btn ic" href="${esc(linkDo(t.token))}" target="_blank" rel="noopener" title="Abrir link (testar como paciente)" aria-label="Abrir link do documento ${id}">${ICON.open}</a><button class="ic cancel" data-act="cancel" title="Cancelar link" aria-label="Cancelar link do documento ${id}">${ICON.x}</button></div>`;
+  const st = statusReal(t.publico), id = esc(t.publico.id), b = [];
+  if (st === "ASSINADO") b.push(`<button class="ic dl" data-act="dl" title="Baixar termo assinado" aria-label="Baixar termo assinado do documento ${id}">${ICON.dl}</button>`);
+  if (st === "PENDENTE") b.push(`<button class="ic" data-act="copy" title="Copiar a mensagem de novo (link e token)" aria-label="Copiar a mensagem do documento ${id}">${ICON.copy}</button>`);
+  b.push(`<button class="ic" data-act="ver" title="Ver o rastreio" aria-label="Ver o rastreio do documento ${id}">${ICON.olho}</button>`);
+  return `<div class="stc">${b.join("")}</div>`;
 }
 async function acaoTermo(e, lista, depois){
   const b = e.target.closest("[data-act]"); if (!b) return;
   const token = b.closest("tr").dataset.token, t = lista.find(x => x.token === token); if (!t) return;
   const act = b.dataset.act, p = t.publico;
-  if (act === "copy"){ await copiar(mensagemDo(token, p.pedido, t.senha)); toast(t.senha ? "Mensagem copiada, com link e token" : "Mensagem copiada"); return; }
-  if (act === "cancel"){
-    if (!b.classList.contains("armado")){ b.classList.add("armado"); b.title = "Clique de novo para cancelar"; toast("Clique de novo no X para cancelar o link" + (p.pedido ? " do pedido " + p.pedido : "")); setTimeout(() => b.classList.remove("armado"), 4000); return; }
+  if (act === "copy"){
+    await copiar(mensagemDo(token, p.pedido, t.senha)); toast(t.senha ? "Mensagem copiada, com link e token" : "Mensagem copiada");
+    registrarEvento(token, "COPIADO", "mensagem copiada de novo, por " + perfil.nome); return;
+  }
+  if (act === "ver") return abrirRastreio(token, depois);
+  if (act === "dl"){
+    b.disabled = true;
+    try { await baixarAssinado(token); } catch(err){ registrarErro("PDF assinado", err); toast("Não foi possível gerar o PDF: " + msgErro(err), true); }
+    b.disabled = false;
+  }
+}
+
+/* ---------- Rastreio de um termo (botão do olho) ----------
+   Junta o que o painel gravou e o que a página do paciente registrou em termos/{token}/eventos */
+const ROT_RASTRO = {
+  GERADO: ["Link gerado", "ok"], ABERTO: ["Paciente abriu o link", ""], TOKEN_ERRADO: ["Token incorreto", "erro"], TOKEN_OK: ["Token conferido", "ok"],
+  BLOQUEADO: ["Link bloqueado por excesso de tentativas", "erro"], CPF_ERRADO: ["CPF não conferiu com o informado no atendimento", "erro"], CPF_OK: ["CPF conferido", "ok"],
+  ASSINATURA_FALHOU: ["Tentou assinar, mas não concluiu", "erro"], ASSINADO: ["Termo assinado", "ok"], COPIADO: ["Mensagem copiada", ""], PDF_BAIXADO: ["PDF assinado baixado", ""],
+  CANCELADO: ["Link cancelado", "erro"], EXPIRADO: ["Link expirou", "erro"], ABERTO_ANTIGO: ["Paciente abriu o link", ""]
+};
+let rastreioToken = null, rastreioDepois = null, rastreioVisto = "", fecharRastreio = () => {};
+function abrirRastreio(token, depois){
+  fecharRastreio();
+  rastreioToken = token; rastreioDepois = depois; rastreioVisto = "";
+  const d = document.createElement("div"), botao = document.activeElement;
+  d.id = "rastreio"; d.className = "modal";
+  d.innerHTML = `<div class="card modal-c modal-g rastreio" role="dialog" aria-modal="true" aria-labelledby="rsT">
+    <div class="lh"><h2 id="rsT">Rastreio do termo</h2><button class="ic" id="rsX" title="Fechar" aria-label="Fechar">${ICON.x}</button></div>
+    <div id="rsCorpo" class="modal-rola"><p class="vazio">Carregando…</p></div></div>`;
+  document.body.appendChild(d);
+  const tecla = e => { if (e.key === "Escape") fechar(); };
+  const fechar = fecharRastreio = () => { if (!d.isConnected) return; d.remove(); document.removeEventListener("keydown", tecla); fecharRastreio = () => {}; if (botao && botao.isConnected) botao.focus(); };
+  document.addEventListener("keydown", tecla);
+  desligar.push(fechar);
+  $("#rsX").onclick = fechar; d.onclick = e => { if (e.target === d) fechar(); };
+  $("#rsX").focus();
+  atualizarRastreio();
+}
+async function atualizarRastreio(){
+  const token = rastreioToken, el = $("#rsCorpo"); if (!el) return;
+  let t;
+  try { t = (await db.ref("termos/" + token).once("value")).val(); } catch(e){ el.innerHTML = `<p class="vazio erro">${esc(msgErro(e))}</p>`; return; }
+  if (!$("#rsCorpo") || rastreioToken !== token || !t) return;
+  const visto = JSON.stringify(t); if (visto === rastreioVisto) return;   // nada mudou neste termo: não redesenha
+  rastreioVisto = visto;
+  const p = t.publico, st = statusReal(p), c = t.cancelamento, ev = [];
+  ev.push({em: p.criadoEm, tipo: "GERADO", detalhe: "por " + (t.criadoPor ? t.criadoPor.nome : "—")});
+  Object.values(t.eventos || {}).forEach(x => ev.push(x));
+  if (t.abertoEm && !ev.some(x => x.tipo === "ABERTO")) ev.push({em: t.abertoEm, tipo: "ABERTO_ANTIGO", detalhe: "primeira abertura"});
+  if (st === "ASSINADO" && !ev.some(x => x.tipo === "ASSINADO")) ev.push({em: p.assinadoEm, tipo: "ASSINADO", detalhe: ""});
+  if (c) ev.push({em: c.em, tipo: "CANCELADO", detalhe: "por " + c.nome});
+  if (st === "EXPIRADO") ev.push({em: p.expiraEm, tipo: "EXPIRADO", detalhe: "sem assinatura"});
+  ev.sort((a, b) => (a.em || 0) - (b.em || 0));
+  const info = [["Pedido", p.pedido || "Sem nº"], ["Documento", p.id], ["Termo", nomeModelo(p.modelo)], ["UC", p.unidade], ["Gerado", fmt(p.criadoEm)], ["Vence", fmt(p.expiraEm)]];
+  el.innerHTML = `<div class="rs-topo"><dl class="rs-info">${info.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>${tagStatus(t)}</div>
+    <ol class="rastro">${ev.map(x => { const [rot, cls] = ROT_RASTRO[x.tipo] || [x.tipo, ""]; return `<li class="${cls}"><time>${esc(fmtS(x.em))}</time><b>${esc(rot)}</b>${x.detalhe ? `<small>${esc(x.detalhe)}</small>` : ""}</li>`; }).join("")}</ol>
+    <p class="hint">Os passos do paciente são registrados pelo aparelho dele. O status e a assinatura são conferidos pelo banco.</p>
+    ${st === "PENDENTE" ? `<div class="row"><button class="sec" id="rsCopia">${ICON.copy} Copiar a mensagem de novo</button><button class="sec perigo" id="rsCancela">${ICON.x} Cancelar este link</button></div>` : ""}`;
+  if (st !== "PENDENTE") return;
+  $("#rsCopia").onclick = async () => { await copiar(mensagemDo(token, p.pedido, t.senha)); toast("Mensagem copiada, com link e token"); registrarEvento(token, "COPIADO", "mensagem copiada de novo, por " + perfil.nome); };
+  $("#rsCancela").onclick = async () => {
+    const b = $("#rsCancela");
+    if (!b.classList.contains("armado")){ b.classList.add("armado"); b.textContent = "Clique de novo para cancelar"; setTimeout(() => { if (b.isConnected){ b.classList.remove("armado"); b.innerHTML = `${ICON.x} Cancelar este link`; } }, 4000); return; }
     b.disabled = true;
     try {
       await db.ref().update({
@@ -587,15 +709,9 @@ async function acaoTermo(e, lista, depois){
         ["termos/" + token + "/cancelamento"]: {em: TS(), uid: usuarioFb.uid, nome: String(perfil.nome).slice(0, 80)}
       });
       auditar("LINK_CANCELADO", {token, pedido: p.pedido, unidade: p.unidade});
-      toast("Link cancelado"); if (depois) depois();
+      toast("Link cancelado"); if (rastreioDepois) rastreioDepois(); atualizarRastreio();
     } catch(err){ toast("Não foi possível cancelar: " + msgErro(err), true); b.disabled = false; }
-    return;
-  }
-  if (act === "dl"){
-    b.disabled = true;
-    try { await baixarAssinado(token); } catch(err){ registrarErro("PDF assinado", err); toast("Não foi possível gerar o PDF: " + msgErro(err), true); }
-    b.disabled = false;
-  }
+  };
 }
 
 /* O PDF é refeito a partir dos dados gravados e conferido pelo SHA-256 registrado na assinatura */
@@ -610,6 +726,7 @@ async function baixarAssinado(token){
   const hash = await sha256(bytes), confere = hash === a.hashPdf;
   baixarArquivo(bytes, `Termo assinado - ${r.pedido ? "Pedido " + r.pedido : "sem pedido"} - ${r.id}.pdf`);
   auditar("PDF_BAIXADO", {token, pedido: r.pedido, unidade: r.unidade}, confere ? "integridade conferida" : "ATENÇÃO: hash diferente do registrado");
+  registrarEvento(token, "PDF_BAIXADO", "por " + perfil.nome + (confere ? " · conferido: idêntico ao assinado" : " · ATENÇÃO: diferente do registrado"));
   if (confere) toast("PDF baixado · conferido: idêntico ao assinado");
   else toast("Atenção: o PDF gerado difere do registrado na assinatura (o modelo do termo pode ter mudado).", true);
 }
@@ -636,7 +753,7 @@ let listaUsuarios = [];
    ===================================================== */
 function abasConfig(){
   const geral = ehAdminGeral(), l = [];
-  if (geral) l.push({id: "gerais", nome: "Gerais", sub: "O que vale para todas as solicitações.", dica: "Pedido, validade do link e unidades.",
+  if (geral) l.push({id: "gerais", nome: "Gerais", sub: "O que vale para todas as solicitações.", dica: "Pedido e unidades.",
     subs: [["solicitacao", "Solicitação", cfgSolicitacao], ["unidades", "Unidades", cfgUnidades]]});
   l.push({id: "usuario", nome: "Usuário", sub: geral ? "Quem acessa o sistema e o que pode fazer." : "Seus dados de acesso.", dica: geral ? "Acessos e senhas." : "Sua senha.",
     subs: [["usuarios", geral ? "Usuários" : "Meu usuário", geral ? telaUsuarios : cfgMeuUsuario]]});
@@ -673,17 +790,10 @@ function cfgSolicitacao(){
     <section class="card"><h2>Número do pedido</h2>
       <p class="hint">Se não for obrigatório, a atendente pode gerar o link sem informar o pedido.</p>
       <label class="chk"><input type="checkbox" id="cPedido" ${pedidoObrigatorio() ? "checked" : ""}><span>Exigir o número do pedido para gerar o link</span></label></section>
-    <section class="card"><h2>Validade do link</h2>
-      <p class="hint">Quantos dias o paciente tem para assinar (1 a 30). Vale para os próximos links.</p>
-      <div class="cfg-linha"><input type="number" id="cDias" min="1" max="30" value="${validadeDias()}" aria-label="Dias de validade"><button id="cDiasOk">Salvar</button></div></section>`;
+`;
   $("#cPedido").onchange = async e => {
     const v = e.target.checked;
     if (!await salvarConfig(() => db.ref("config/geral/pedidoObrigatorio").set(v), v ? "Pedido agora é obrigatório" : "Pedido agora é opcional", "pedido obrigatório = " + v)) e.target.checked = !v;
-  };
-  $("#cDiasOk").onclick = () => {
-    const n = Number($("#cDias").value);
-    if (!Number.isInteger(n) || n < 1 || n > 30) return toast("Informe de 1 a 30 dias.", true);
-    salvarConfig(() => db.ref("config/geral/validadeDias").set(n), "Validade salva", "validade = " + n + " dias");
   };
 }
 
@@ -733,7 +843,7 @@ function cfgMeuUsuario(){
   $("#cfgCorpo").innerHTML = `<section class="card"><h2>Meu usuário</h2>
     <div class="meu-usuario"><div><b>${esc(perfil.nome)}</b><br><small>usuário: ${esc(perfil.usuario || "")} · ${perfil.unidade === "TODAS" ? "Todas as unidades" : esc(nomeUnidade(perfil.unidade))} · ${ehAdmin() ? "Administrador" : "Atendente"}</small></div>
     <button class="linkbtn2" id="minhaSenha">Alterar senha</button></div></section>`;
-  $("#minhaSenha").onclick = abrirTrocaSenha;
+  $("#minhaSenha").onclick = () => abrirTrocaSenha();
 }
 
 /* ---------- Termos ----------
@@ -859,7 +969,7 @@ function cfgDados(){
   const fixa = perfil.unidade !== "TODAS";
   $("#cfgCorpo").innerHTML = `
     <div class="filtros">${camposPeriodo()}
-      <select id="xst" aria-label="Status"><option value="">Todos os status</option>${Object.keys(ROT_STATUS).map(s => `<option>${s}</option>`).join("")}</select>
+      <select id="xst" aria-label="Status"><option value="">Todos os status</option>${Object.keys(ROT_STATUS).map(s => `<option value="${s}">${NOME_STATUS[s]}</option>`).join("")}</select>
       ${fixa ? "" : `<select id="xun" aria-label="Unidade"><option value="">Todas as unidades</option>${UNIDADES.map(u => `<option value="${esc(u[0])}">${esc(u[0])} – ${esc(u[1])}</option>`).join("")}</select>`}
       <select id="xmod" aria-label="Termo"><option value="">Todos os termos</option>${todosModelos().map(m => `<option value="${esc(m.id)}">${esc(m.curto || m.nome)}</option>`).join("")}</select>
       <input id="xbusca" placeholder="Pedido ou ID do documento" aria-label="Buscar por pedido ou ID">
@@ -945,7 +1055,7 @@ function telaUsuarios(){
         <label>Nome <input id="unome" autocomplete="off" placeholder="Ex.: Maria – Recepção Salesianos"></label>
         <label>Usuário <input id="uusr" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Ex.: maria.salesianos"></label>
         <small class="hint" style="display:block;margin:-8px 0 12px">Letras minúsculas, números, ponto, traço ou _ (3 a 30).</small>
-        <label>Senha inicial <input id="usenha" type="password" autocomplete="new-password" placeholder="mínimo 6 caracteres"></label>
+        <label>Senha inicial <input id="usenha" type="password" autocomplete="new-password" placeholder="8+ caracteres, com número e símbolo"></label>
         <div class="grid2">
           <label>Unidade <select id="uun">${optsUn}</select></label>
           <label>Perfil <select id="uperf"><option value="ATENDENTE">Atendente</option><option value="ADMIN">Administrador</option></select></label>
@@ -962,7 +1072,7 @@ function telaUsuarios(){
     const nome = $("#unome").value.trim(), usuario = normUsuario($("#uusr").value), senha = $("#usenha").value;
     if (!nome) return err("Informe o nome.");
     if (!usuarioValido(usuario)) return err("Usuário inválido. Use 3 a 30 letras minúsculas, números, ponto, traço ou _.");
-    if (senha.length < 6) return err("A senha precisa ter pelo menos 6 caracteres.");
+    if (!senhaForte(senha)) return err(REGRA_SENHA);
     err(""); b.disabled = true; b.textContent = "Cadastrando…";
     try {
       if ((await db.ref(chaveLogin(usuario)).once("value")).exists()) throw {code: "auth/email-already-in-use"};
@@ -1010,7 +1120,7 @@ function telaUsuarios(){
     const inp = $("input", td); inp.focus();
     $("[data-ok]", td).onclick = async () => {
       const senha = inp.value;
-      if (senha.length < 6){ toast("A senha precisa ter pelo menos 6 caracteres.", true); return; }
+      if (!senhaForte(senha)){ toast(REGRA_SENHA, true); return; }
       $("[data-ok]", td).disabled = true;
       try {
         const versao = (u.versao || 1) + 1, novoUid = await criarContaAuth(u.usuario, versao, senha), email = emailInterno(u.usuario, versao);
