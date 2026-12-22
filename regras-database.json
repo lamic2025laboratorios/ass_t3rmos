@@ -21,7 +21,7 @@
           ".validate": "newData.isString() && newData.val().matches(/^(TODAS|[0-9]{2})$/)"
         },
         "perfil": {
-          ".validate": "newData.val() === 'ADMIN' || newData.val() === 'ATENDENTE'"
+          ".validate": "newData.val() === 'ADMIN' || newData.val() === 'SUPERVISORA' || newData.val() === 'ATENDENTE'"
         },
         "ativo": {
           ".validate": "newData.isBoolean()"
@@ -31,6 +31,14 @@
         },
         "substituido": {
           ".validate": "newData.isBoolean()"
+        },
+        "apagado": {
+          ".validate": "newData.isBoolean()"
+        },
+        "termos": {
+          "$familia": {
+            ".validate": "$familia.matches(/^([a-f0-9]{16}|lgpd-canais)$/) && newData.val() === true"
+          }
         },
         "$outro": {
           ".validate": false
@@ -72,16 +80,31 @@
         "pedidoObrigatorio": { ".validate": "newData.isBoolean()" },
         "termoPadraoAtivo": { ".validate": "newData.isBoolean()" },
         "validadeDias": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 30" },
+        "termoPadraoRemovido": {
+          ".validate": "newData.hasChildren(['em', 'tipo']) && (newData.child('tipo').val() === 'APAGADO' || newData.hasChild('novo'))",
+          "em": { ".validate": "newData.val() === now" },
+          "tipo": { ".validate": "newData.isString() && newData.val().matches(/^(APAGADO|SUBSTITUIDO)$/)" },
+          "novo": { ".validate": "newData.isString() && newData.val().matches(/^[a-f0-9]{16}$/) && newData.parent().parent().parent().parent().child('modelos/' + newData.val()).exists()" },
+          "$outro": { ".validate": false }
+        },
         "$outro": { ".validate": false }
       },
       "unidades": {
         ".read": "auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true",
         "$codigo": {
-          ".write": "newData.exists() && auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS'",
+          ".write": "(auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS')",
           ".validate": "$codigo.matches(/^[0-9]{2}$/) && newData.hasChildren(['nome', 'ativa'])",
           "nome": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 60" },
           "ativa": { ".validate": "newData.isBoolean()" },
           "$outro": { ".validate": false }
+        }
+      },
+      "permissoes": {
+        ".read": "auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true",
+        ".write": "(auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS')",
+        "$perfil": {
+          ".validate": "$perfil.matches(/^(SUPERVISORA|ATENDENTE)$/)",
+          "$chave": { ".validate": "$chave.matches(/^(gerar|copiar|rastreio|baixar|cancelar|dashboard|dados|planilha)$/) && newData.isBoolean()" }
         }
       }
     },
@@ -102,10 +125,21 @@
         "hash": { ".validate": "newData.isString() && newData.val().matches(/^[a-f0-9]{64}$/)" },
         "ativo": {
           ".write": "data.exists() && newData.exists() && auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS'",
-          ".validate": "newData.isBoolean()"
+          ".validate": "newData.isBoolean() && (newData.val() === false || !newData.parent().child('removido').exists())"
         },
         "criadoEm": { ".validate": "newData.val() === now" },
         "criadoPor": { ".validate": "newData.isString() && newData.val().length <= 80" },
+        "familia": { ".validate": "newData.isString() && (newData.val() === $modelo || newData.val() === 'lgpd-canais' || root.child('modelos/' + newData.val()).exists())" },
+        "versao": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 999" },
+        "substitui": { ".validate": "newData.isString() && newData.val() !== $modelo && (newData.val() === 'lgpd-canais' || root.child('modelos/' + newData.val()).exists())" },
+        "removido": {
+          ".write": "!data.exists() && newData.exists() && (auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS')",
+          ".validate": "newData.hasChildren(['em', 'tipo']) && (newData.child('tipo').val() === 'APAGADO' || newData.hasChild('novo'))",
+          "em": { ".validate": "newData.val() === now" },
+          "tipo": { ".validate": "newData.isString() && newData.val().matches(/^(APAGADO|SUBSTITUIDO)$/)" },
+          "novo": { ".validate": "newData.isString() && newData.val().matches(/^[a-f0-9]{16}$/) && newData.val() !== $modelo && newData.parent().parent().parent().child(newData.val()).exists()" },
+          "$outro": { ".validate": false }
+        },
         "$outro": { ".validate": false }
       }
     },
@@ -118,6 +152,20 @@
         "$outro": { ".validate": false }
       }
     },
+    "historicoTermos": {
+      ".read": "(auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS')",
+      "$modelo": {
+        "$ev": {
+          ".write": "!data.exists() && newData.exists() && (auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS')",
+          ".validate": "$modelo.matches(/^([a-f0-9]{16}|lgpd-canais)$/) && newData.hasChildren(['em', 'tipo', 'por'])",
+          "em": { ".validate": "newData.val() === now" },
+          "tipo": { ".validate": "newData.isString() && newData.val().matches(/^(CRIADO|VERSAO|SUBSTITUIDO|ATIVADO|DESATIVADO|APAGADO)$/)" },
+          "por": { ".validate": "newData.isString() && newData.val().length <= 80" },
+          "detalhe": { ".validate": "newData.isString() && newData.val().length <= 200" },
+          "$outro": { ".validate": false }
+        }
+      }
+    },
     "termos": {
       ".indexOn": [
         "uc",
@@ -128,7 +176,7 @@
       ".read": "((auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS') && (query.orderByChild === 'publico/criadoEm' || query.orderByChild === 'publico/pedido' || query.orderByChild === 'uc')) || (auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && (query.orderByChild === 'uc' || query.orderByChild === 'up') && query.startAt.beginsWith(root.child('usuarios/' + auth.uid + '/unidade').val() + '_') && query.endAt.beginsWith(root.child('usuarios/' + auth.uid + '/unidade').val() + '_'))",
       "$token": {
         ".read": "(auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && (root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS' || root.child('usuarios/' + auth.uid + '/unidade').val() === data.child('publico/unidade').val()))",
-        ".write": "!data.exists() && (auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && (root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS' || root.child('usuarios/' + auth.uid + '/unidade').val() === newData.child('publico/unidade').val()))",
+        ".write": "!data.exists() && (auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && (root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS' || root.child('usuarios/' + auth.uid + '/unidade').val() === newData.child('publico/unidade').val())) && (root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' || root.child('config/permissoes/' + root.child('usuarios/' + auth.uid + '/perfil').val() + '/gerar').val() !== false)",
         ".validate": "$token.matches(/^[a-f0-9]{40}$/) && newData.hasChildren(['uc', 'up', 'criadoPor', 'publico']) && (data.exists() || (newData.hasChild('senha') && newData.hasChild('cpfEsperado') && newData.child('conferencia/n').val() === 0 && !newData.child('conferencia').hasChild('cpf') && !newData.hasChild('eventos') && newData.child('acesso/n').val() === 0 && !newData.child('acesso').hasChild('codigo') && !newData.hasChild('assinatura') && !newData.hasChild('cancelamento') && !newData.hasChild('abertoEm') && !newData.child('publico').hasChild('assinadoEm')))",
         "uc": {
           ".validate": "newData.isString() && newData.val().matches(/^[0-9]{2}_[0-9]{13}$/) && newData.val().beginsWith(newData.parent().child('publico/unidade').val() + '_')"
@@ -191,7 +239,7 @@
         },
         "eventos": {
           "$ev": {
-            ".write": "!data.exists() && newData.exists() && root.child('termos/' + $token + '/publico').exists() && (newData.child('tipo').val().matches(/^(ABERTO|TOKEN_ERRADO|TOKEN_OK|BLOQUEADO|CPF_ERRADO|CPF_OK|ASSINATURA_FALHOU|ASSINADO)$/) || ((auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && (root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS' || root.child('usuarios/' + auth.uid + '/unidade').val() === root.child('termos/' + $token + '/publico/unidade').val())) && newData.child('tipo').val().matches(/^(COPIADO|PDF_BAIXADO)$/)))",
+            ".write": "!data.exists() && newData.exists() && root.child('termos/' + $token + '/publico').exists() && ((newData.child('tipo').val().matches(/^(ABERTO|TOKEN_ERRADO|TOKEN_OK|BLOQUEADO|CPF_ERRADO|CPF_OK|ASSINATURA_FALHOU|ASSINADO)$/) && root.child('termos/' + $token + '/publico/status').val() === 'PENDENTE' && now <= root.child('termos/' + $token + '/publico/expiraEm').val()) || ((auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && (root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS' || root.child('usuarios/' + auth.uid + '/unidade').val() === root.child('termos/' + $token + '/publico/unidade').val())) && newData.child('tipo').val().matches(/^(COPIADO|PDF_BAIXADO)$/)))",
             ".validate": "newData.hasChildren(['em', 'tipo', 'detalhe'])",
             "em": { ".validate": "newData.val() === now" },
             "tipo": { ".validate": "newData.isString()" },
@@ -200,20 +248,20 @@
           }
         },
         "publico": {
-          ".read": "!data.parent().child('senha').exists() || (query.orderByChild === 'sessao' && query.endAt === data.parent().child('acesso/sessao').val() && data.parent().child('acesso/codigo').val() === data.parent().child('senha').val())",
+          ".read": "data.child('status').val() === 'PENDENTE' && now <= data.child('expiraEm').val() && (!data.parent().child('senha').exists() || (query.orderByChild === 'sessao' && query.endAt === data.parent().child('acesso/sessao').val() && data.parent().child('acesso/codigo').val() === data.parent().child('senha').val()))",
           ".indexOn": ["sessao"],
           ".validate": "newData.hasChildren(['id', 'modelo', 'pedido', 'unidade', 'criadoEm', 'expiraEm', 'status'])",
           "id": {
             ".validate": "newData.isString() && newData.val().matches(/^[A-Z0-9]{10}$/)"
           },
           "modelo": {
-            ".validate": "newData.isString() && ((newData.val() === 'lgpd-canais' && root.child('config/geral/termoPadraoAtivo').val() !== false) || (newData.val().matches(/^[a-f0-9]{16}$/) && root.child('modelos/' + newData.val() + '/ativo').val() === true))"
+            ".validate": "newData.isString() && ((newData.val() === 'lgpd-canais' && root.child('config/geral/termoPadraoAtivo').val() !== false && !root.child('config/geral/termoPadraoRemovido').exists()) || (newData.val().matches(/^[a-f0-9]{16}$/) && root.child('modelos/' + newData.val() + '/ativo').val() === true && !root.child('modelos/' + newData.val() + '/removido').exists())) && (!root.child('usuarios/' + auth.uid + '/termos').exists() || root.child('usuarios/' + auth.uid + '/termos/' + newData.val()).val() === true || root.child('usuarios/' + auth.uid + '/termos/' + root.child('modelos/' + newData.val() + '/familia').val()).val() === true)"
           },
           "pedido": {
             ".validate": "newData.isString() && (newData.val().matches(/^[0-9]{4,15}$/) || (newData.val() === '' && root.child('config/geral/pedidoObrigatorio').val() === false))"
           },
           "unidade": {
-            ".validate": "newData.isString() && newData.val().matches(/^[0-9]{2}$/) && root.child('config/unidades/' + newData.val() + '/ativa').val() !== false"
+            ".validate": "newData.isString() && newData.val().matches(/^[0-9]{2}$/) && (!root.child('config/unidades').exists() || root.child('config/unidades/' + newData.val() + '/ativa').val() === true)"
           },
           "unidadeNome": {
             ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 60"
@@ -227,7 +275,7 @@
           },
           "status": {
             ".read": true,
-            ".write": "(data.val() === 'PENDENTE' && newData.val() === 'ASSINADO' && now <= data.parent().child('expiraEm').val() && (!data.parent().parent().child('cpfEsperado').exists() || newData.parent().parent().child('assinatura/cpf').val() === data.parent().parent().child('cpfEsperado').val()) && (!data.parent().parent().child('senha').exists() || (data.parent().parent().child('acesso/codigo').val() === data.parent().parent().child('senha').val() && newData.parent().parent().child('assinatura/sessao').val() === data.parent().parent().child('acesso/sessao').val())) && newData.parent().parent().child('assinatura/hashPdf').exists() && newData.parent().parent().parent().parent().child('assinaturas/' + $token + '/png').exists()) || (data.val() === 'PENDENTE' && newData.val() === 'CANCELADO' && (auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && (root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS' || root.child('usuarios/' + auth.uid + '/unidade').val() === data.parent().child('unidade').val())) && newData.parent().parent().child('cancelamento/uid').val() === auth.uid)",
+            ".write": "(data.val() === 'PENDENTE' && newData.val() === 'ASSINADO' && now <= data.parent().child('expiraEm').val() && (!data.parent().parent().child('cpfEsperado').exists() || newData.parent().parent().child('assinatura/cpf').val() === data.parent().parent().child('cpfEsperado').val()) && (!data.parent().parent().child('senha').exists() || (data.parent().parent().child('acesso/codigo').val() === data.parent().parent().child('senha').val() && newData.parent().parent().child('assinatura/sessao').val() === data.parent().parent().child('acesso/sessao').val())) && newData.parent().parent().child('assinatura/hashPdf').exists() && newData.parent().parent().parent().parent().child('assinaturas/' + $token + '/png').exists()) || (data.val() === 'PENDENTE' && newData.val() === 'CANCELADO' && (auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && (root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS' || root.child('usuarios/' + auth.uid + '/unidade').val() === data.parent().child('unidade').val())) && newData.parent().parent().child('cancelamento/uid').val() === auth.uid && (root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' || root.child('config/permissoes/' + root.child('usuarios/' + auth.uid + '/perfil').val() + '/cancelar').val() !== false))",
             ".validate": "newData.isString() && ((!data.exists() && newData.val() === 'PENDENTE') || (data.exists() && newData.val().matches(/^(ASSINADO|CANCELADO)$/)))"
           },
           "assinadoEm": {
@@ -240,7 +288,7 @@
           }
         },
         "abertoEm": {
-          ".write": "!data.exists() && data.parent().child('publico/status').val() === 'PENDENTE'",
+          ".write": "!data.exists() && data.parent().child('publico/status').val() === 'PENDENTE' && now <= data.parent().child('publico/expiraEm').val()",
           ".validate": "newData.val() === now"
         },
         "assinatura": {
@@ -278,7 +326,7 @@
           }
         },
         "cancelamento": {
-          ".write": "!data.exists() && data.parent().child('publico/status').val() === 'PENDENTE' && newData.parent().child('publico/status').val() === 'CANCELADO' && (auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && (root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS' || root.child('usuarios/' + auth.uid + '/unidade').val() === data.parent().child('publico/unidade').val()))",
+          ".write": "!data.exists() && data.parent().child('publico/status').val() === 'PENDENTE' && newData.parent().child('publico/status').val() === 'CANCELADO' && (auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && (root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS' || root.child('usuarios/' + auth.uid + '/unidade').val() === data.parent().child('publico/unidade').val())) && (root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' || root.child('config/permissoes/' + root.child('usuarios/' + auth.uid + '/perfil').val() + '/cancelar').val() !== false)",
           ".validate": "newData.hasChildren(['em', 'uid', 'nome'])",
           "em": {
             ".validate": "newData.val() === now"
@@ -300,7 +348,7 @@
     },
     "assinaturas": {
       "$token": {
-        ".read": "(auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && (root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS' || root.child('usuarios/' + auth.uid + '/unidade').val() === root.child('termos/' + $token + '/publico/unidade').val()))",
+        ".read": "(auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && (root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS' || root.child('usuarios/' + auth.uid + '/unidade').val() === root.child('termos/' + $token + '/publico/unidade').val())) && (root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' || root.child('config/permissoes/' + root.child('usuarios/' + auth.uid + '/perfil').val() + '/baixar').val() !== false)",
         ".write": "!data.exists() && root.child('termos/' + $token + '/publico/status').val() === 'PENDENTE' && newData.parent().parent().child('termos/' + $token + '/publico/status').val() === 'ASSINADO'",
         ".validate": "newData.hasChildren(['png'])",
         "png": {
@@ -317,7 +365,7 @@
         "em"
       ],
       "$id": {
-        ".write": "!data.exists() && ((auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && newData.child('uid').val() === auth.uid && newData.child('evento').val().matches(/^(LOGIN|LINK_GERADO|LINK_CANCELADO|PDF_BAIXADO|USUARIO_SALVO|CONFIG_SALVA|TERMO_SALVO)$/)) || (newData.child('uid').val() === 'paciente' && newData.child('evento').val().matches(/^(LINK_ABERTO|ASSINADO)$/) && root.child('termos/' + newData.child('token').val() + '/publico').exists()))",
+        ".write": "!data.exists() && ((auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && newData.child('uid').val() === auth.uid && newData.child('evento').val().matches(/^(LOGIN|LINK_GERADO|LINK_CANCELADO|PDF_BAIXADO|USUARIO_SALVO|CONFIG_SALVA|TERMO_SALVO)$/)) || (newData.child('uid').val() === 'paciente' && newData.child('evento').val().matches(/^(LINK_ABERTO|ASSINADO)$/) && root.child('termos/' + newData.child('token').val() + '/publico/status').val() === 'PENDENTE' && now <= root.child('termos/' + newData.child('token').val() + '/publico/expiraEm').val()))",
         ".validate": "newData.hasChildren(['em', 'evento', 'uid', 'nome', 'token', 'pedido', 'unidade', 'detalhe'])",
         "em": {
           ".validate": "newData.val() === now"

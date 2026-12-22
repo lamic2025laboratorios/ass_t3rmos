@@ -36,14 +36,17 @@ async function situacao(token){
   ]);
   return {status, expiraEm, assinadoEm, tentativas, cpfs};
 }
-/* Mostra o aviso certo quando o link não pode mais ser assinado; devolve true se mostrou */
+/* Mostra o aviso certo quando o link não pode mais ser assinado; devolve true se mostrou.
+   Assinado ou vencido, o link fica encerrado: o banco também não entrega mais o termo, nem com o token. */
+const avisoExpirou = expiraEm => aviso("Este link expirou", `O prazo de ${CONFIG.VALIDADE_HORAS} horas para assinar terminou${expiraEm ? " em " + fmt(expiraEm) : ""}. ${LAB}`);
 function linkEncerrado(s){
   const st = s.status && statusReal(s);
   if (!st) aviso("Link inválido", "Não encontramos este termo. " + LAB);
-  else if (st === "ASSINADO") aviso("Este termo já foi assinado", `Assinado em ${fmt(s.assinadoEm)}. Não é preciso assinar de novo.`, "ok");
-  else if (st === "EXPIRADO") aviso("Este link expirou", LAB);
+  else if (st === "ASSINADO") aviso("Este termo já foi assinado", `Assinado em ${fmt(s.assinadoEm)}. Por segurança, este link foi encerrado e não abre mais. Se precisar de uma cópia, peça ao atendimento do Laboratório LAMIC.`, "ok");
+  else if (st === "EXPIRADO") avisoExpirou(s.expiraEm);
   else if (st === "CANCELADO") aviso("Este link foi cancelado", "Se você ainda precisa assinar, peça um novo link ao atendimento do Laboratório LAMIC.");
   else return false;
+  $("#tTermo").replaceChildren();   // tira o termo e os dados digitados da página
   return true;
 }
 
@@ -143,6 +146,12 @@ async function telaTermo(token, p, sessao, codigo){
   });
   const aceitou = () => $("#aceite").checked && (doSistema || $("#aceitePriv").checked);
   let enviando = false;
+  /* Venceram as 24 h com a página aberta: tira o termo da tela (o banco já recusa a assinatura).
+     Se a assinatura estiver sendo enviada, o resultado do envio decide o aviso. */
+  setTimeout(() => {
+    if (enviando || $("#tTermo").hidden) return;
+    avisoExpirou(p.expiraEm); $("#tTermo").replaceChildren();
+  }, Math.max(0, p.expiraEm - agoraServidor()));
   $("#assin").addEventListener("input", () => { $("#err").textContent = ""; $("#assinar").disabled = enviando || !aceitou(); });   // só conclui com o aceite marcado
   /* Celular deitado: o quadro de assinatura ocupa a tela inteira */
   const deitado = matchMedia("(orientation:landscape) and (max-height:500px)");

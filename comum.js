@@ -131,7 +131,14 @@ const ICON = {
   chart:svgI('<path d="M4 4v16h16"/><path d="M9 16v-4"/><path d="M13 16V8"/><path d="M17 16v-6"/>'),
   config:svgI('<path d="M4 7h9"/><path d="M19 7h1"/><circle cx="16" cy="7" r="3"/><path d="M4 17h1"/><path d="M11 17h9"/><circle cx="8" cy="17" r="3"/>'),
   seta: svgI('<path d="M6 15l6-6 6 6"/>'),
-  sair: svgI('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>')
+  sair: svgI('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>'),
+  mais: svgI('<path d="M12 5v14"/><path d="M5 12h14"/>'),
+  lapis:svgI('<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>'),
+  lixo: svgI('<path d="M4 7h16"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/>'),
+  cadeado:svgI('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'),
+  user: svgI('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
+  relogio:svgI('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  ampulheta:svgI('<path d="M7 3h10"/><path d="M7 21h10"/><path d="M8 3v3a4 4 0 0 0 8 0V3"/><path d="M8 21v-3a4 4 0 0 1 8 0v3"/>')
 };
 
 /* ================== Firebase ================== */

@@ -7,6 +7,35 @@
 let usuarioFb = null, perfil = null, authPronto = false, msgLogin = "";
 const ehAdmin = () => perfil && perfil.perfil === "ADMIN";
 const ehAdminGeral = () => ehAdmin() && perfil.unidade === "TODAS";
+const NOME_PERFIL = {ADMIN: "Administrador", SUPERVISORA: "Supervisora", ATENDENTE: "Atendente"};
+
+/* Permissões por perfil (Configurações → Usuários → Permissões), gravadas em config/permissoes.
+   O administrador tem todas. [chave, rótulo, explicação, conferida também pelas regras do banco] */
+const PERMISSOES = [
+  {grupo: "Atendimento", itens: [
+    ["gerar", "Gerar links de termos", "Usar o botão Gerar link no Atendimento.", true],
+    ["copiar", "Copiar a mensagem de novo", "Copiar outra vez o link e o token de um termo pendente.", false],
+    ["rastreio", "Ver o rastreio do termo", "Botão do olho: quando o paciente abriu, errou o token ou o CPF e assinou.", false],
+    ["baixar", "Baixar o termo assinado", "Baixar o PDF assinado, conferido com o que o paciente assinou.", true],
+    ["cancelar", "Cancelar links pendentes", "Cancelar um link que ainda não foi assinado.", true]]},
+  {grupo: "Relatórios", itens: [
+    ["dashboard", "Ver o Dashboard", "Gráficos e números do período.", false],
+    ["dados", "Ver Configurações → Dados", "Status de todos os termos do período.", false],
+    ["planilha", "Baixar a planilha (.csv)", "Exportar os termos de Dados para o Excel.", false]]}
+];
+const PERM_PADRAO = {SUPERVISORA: {}, ATENDENTE: {dashboard: false}};   // o que não aparece aqui começa ligado
+let cfgPerm = {};
+function permPerfil(p, chave){
+  if (p === "ADMIN") return true;
+  const v = (cfgPerm[p] || {})[chave];
+  if (typeof v === "boolean") return v;
+  return !!PERM_PADRAO[p] && PERM_PADRAO[p][chave] !== false;
+}
+const pode = chave => !!perfil && permPerfil(perfil.perfil, chave);
+/* Termos por usuário: usuarios/{uid}/termos guarda as famílias liberadas (a família é o código da
+   1ª versão do termo, então a permissão vale também para as versões novas). Sem a lista: todos. */
+const familiaDe = m => m.familia || m.id;
+const termoLiberado = m => !perfil || !perfil.termos || perfil.termos[familiaDe(m)] === true;
 
 function auditar(evento, t = {}, detalhe = ""){
   if (!usuarioFb || !perfil) return Promise.resolve();
@@ -24,7 +53,7 @@ let cfgGeral = {}, modelosBanco = {}, cfgLiberada = false, pararConfig = () => {
 const pedidoObrigatorio = () => cfgGeral.pedidoObrigatorio !== false;
 const unidadesAtivas = () => UNIDADES.filter(u => u[2] !== false);
 const todosModelos = () => {
-  const l = Object.entries(MODELOS).map(([id, m]) => Object.assign({id, padrao: true, ativo: cfgGeral.termoPadraoAtivo !== false}, m));
+  const l = Object.entries(MODELOS).map(([id, m]) => Object.assign({id, padrao: true, familia: id, versao: 1, ativo: cfgGeral.termoPadraoAtivo !== false && !cfgGeral.termoPadraoRemovido, removido: cfgGeral.termoPadraoRemovido || null}, m));
   Object.entries(modelosBanco).forEach(([id, m]) => l.push(Object.assign({id}, m)));
   return l;
 };
@@ -33,14 +62,14 @@ const nomeModelo = id => { const m = MODELOS[id] || modelosBanco[id]; return m ?
 /* Acompanha as configurações ao vivo; a promessa termina quando a primeira leitura chega */
 function ouvirConfig(){
   pararConfig();
-  const refs = [], ok = [false, false, false];
+  const refs = [], ok = [false, false, false, false];
   const ler = (i, caminho, aplicar) => new Promise(fim => {
     const ref = db.ref(caminho);
     const cb = ref.on("value", s => { ok[i] = true; cfgLiberada = ok.every(Boolean); aplicar(s.val() || {}); aoMudarConfig(); fim(); },
       e => { registrarErro(caminho, e); ok[i] = false; cfgLiberada = false; fim(); });
     refs.push(() => ref.off("value", cb));
   });
-  cfgLiberada = false; cfgGeral = {}; modelosBanco = {}; UNIDADES = UNIDADES_PADRAO.slice();
+  cfgLiberada = false; cfgGeral = {}; modelosBanco = {}; cfgPerm = {}; UNIDADES = UNIDADES_PADRAO.slice();
   pararConfig = () => { refs.forEach(f => f()); pararConfig = () => {}; };
   return Promise.all([
     ler(0, "config/geral", v => { cfgGeral = v; }),
@@ -48,13 +77,42 @@ function ouvirConfig(){
       const l = Object.keys(v).sort().map(c => [c, v[c].nome, v[c].ativa !== false]);
       UNIDADES = l.length ? l : UNIDADES_PADRAO.slice();
     }),
-    ler(2, "modelos", v => { modelosBanco = v; })
+    ler(2, "modelos", v => { modelosBanco = v; }),
+    ler(3, "config/permissoes", v => { cfgPerm = v; })
   ]);
 }
 function aoMudarConfig(){
+  if (!perfil) return;
   if ($("#modelo")) preencherAtendimento();
+  if ($("#hLista")) desenharHistorico();
   if ($("#cfgUnidades")) desenharUnidades();
   if ($("#cfgTermos")) desenharTermos();
+  if ($("#cfgPerm")) desenharPermissoes();
+  if (authPronto && abaAtual){   // permissões mudaram: o menu e o Dashboard acompanham
+    desenharSidebar(abaAtual);
+    if (abaAtual === "dashboard" && !pode("dashboard")) location.hash = "atendimento";
+  }
+}
+
+/* O próprio perfil, ao vivo: desativado, apagado ou com senha nova sai na hora; perfil,
+   unidade e termos liberados mudam sem precisar entrar de novo. */
+let pararPerfil = () => {};
+function ouvirPerfil(u){
+  pararPerfil();
+  const ref = db.ref("usuarios/" + u.uid);
+  const cb = ref.on("value", s => {
+    const p = s.val(); if (!perfil || usuarioFb !== u) return;
+    if (!p || p.ativo !== true || p.substituido || p.apagado){
+      msgLogin = "Seu acesso ao painel foi alterado pelo administrador. Entre de novo ou fale com ele.";
+      document.querySelectorAll(".modal").forEach(m => m.remove());
+      perfil = null; auth.signOut(); return;
+    }
+    const antes = JSON.stringify([perfil.perfil, perfil.unidade]), termos = JSON.stringify(perfil.termos || null);
+    perfil = p;
+    if (JSON.stringify([p.perfil, p.unidade]) !== antes) rota();
+    else if (JSON.stringify(p.termos || null) !== termos) aoMudarConfig();
+  }, () => {});
+  pararPerfil = () => { ref.off("value", cb); pararPerfil = () => {}; };
 }
 
 /* ================== Rotas ================== */
@@ -66,21 +124,20 @@ function rota(){
   if (h.startsWith("#assinar=")) return location.replace(linkDo(h.slice(9)));   // links antigos
   cabecalho();
   if (!firebaseOk) return telaConfig();
-  if (!authPronto){ $("#app").innerHTML = `<main class="wrap narrow"><section class="card"><p class="vazio">Carregando…</p></section></main>`; return; }
+  if (!authPronto){ $("#app").innerHTML = `<main class="wrap narrow entrada"><section class="card"><p class="vazio">Carregando…</p></section></main>`; return; }
   if (!usuarioFb || !perfil) return telaLogin();
   const aba = h.slice(1).split("/")[0];
-  telaPainel(aba === "dashboard" && ehAdmin() ? "dashboard" : aba === "configuracoes" || aba === "usuarios" ? "configuracoes" : "atendimento");
+  telaPainel(aba === "dashboard" && pode("dashboard") ? "dashboard" : aba === "configuracoes" || aba === "usuarios" ? "configuracoes" : "atendimento");
 }
 addEventListener("hashchange", rota);
 
 function cabecalho(){
   const painel = firebaseOk && authPronto && !!usuarioFb && !!perfil;
   mostrarSidebar(painel);
-  $("#hsub").textContent = painel ? "" : "Assinatura de termos";
 }
 
 function telaConfig(){
-  $("#app").innerHTML = `<main class="wrap narrow"><section class="card">
+  $("#app").innerHTML = `<main class="wrap narrow entrada"><section class="card">
     <h2>Não foi possível carregar o Firebase</h2>
     <p>Verifique a conexão com a internet e se os scripts do Firebase estão no <b>index.html</b>. Depois recarregue a página.</p>
   </section></main>`;
@@ -142,12 +199,12 @@ function novoDesafio(){
 const desafioOk = () => $("#desafio").hidden || $("#desIn").value.trim().toUpperCase() === $("#desCv").dataset.c;
 
 async function telaLogin(){
-  $("#app").innerHTML = `<main class="wrap narrow"><section class="card login"><p class="vazio">Carregando…</p></section></main>`;
+  $("#app").innerHTML = `<main class="wrap narrow entrada"><section class="card login"><p class="vazio">Carregando…</p></section></main>`;
   let configurado = true;
   try { configurado = (await db.ref("config/configurado").once("value")).val() === true; } catch(e){}
   if (!configurado) return telaPrimeiroAcesso();
   $("#app").innerHTML = `
-  <main class="wrap narrow"><form class="card login" id="fLogin" novalidate>
+  <main class="wrap narrow entrada"><form class="card login" id="fLogin" novalidate>
     <h2>Entrar</h2>
     <p class="hint" style="margin-top:-6px">Painel de termos do atendimento LAMIC.</p>
     <label>Usuário <input id="lg" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
@@ -206,7 +263,7 @@ async function telaLogin(){
 /* Primeiro acesso: só aparece enquanto o sistema não tem nenhum usuário. Cria o administrador geral. */
 function telaPrimeiroAcesso(){
   $("#app").innerHTML = `
-  <main class="wrap narrow"><section class="card login">
+  <main class="wrap narrow entrada"><section class="card login">
     <h2>Configuração inicial</h2>
     <p class="hint" style="margin-top:-6px">O sistema ainda não tem usuários. Crie agora o <b>administrador</b>: ele vê todas as unidades, o Dashboard e cadastra as atendentes. Esta tela não aparece mais depois disso.</p>
     <label>Seu nome <input id="pnome" autocomplete="name" placeholder="Ex.: Felipe Santana (TI)"></label>
@@ -252,18 +309,19 @@ function telaPrimeiroAcesso(){
 
 async function aoMudarLogin(u){
   if (emConfiguracao) return;
-  usuarioFb = u; perfil = null; pararConfig();
+  usuarioFb = u; perfil = null; pararConfig(); pararPerfil(); abaAtual = "";
   if (!u && $("#trocaSenha")) $("#trocaSenha").remove();
   ultimoUso = Date.now();
   if (u){
     try {
       const p = (await db.ref("usuarios/" + u.uid).once("value")).val();
-      if (p && p.ativo === true && !p.substituido) perfil = p;
+      if (p && p.ativo === true && !p.substituido && !p.apagado) perfil = p;
       else { msgLogin = "Seu usuário não tem acesso liberado ao painel. Fale com o administrador."; await auth.signOut(); return; }
       let novo = false; try { novo = sessionStorage.getItem("lamic_login_novo") === "1"; sessionStorage.removeItem("lamic_login_novo"); } catch(e){}
       if (novo){ auditar("LOGIN"); db.ref(chaveLogin(p.usuario) + "/falhas").set({n: 0}).catch(() => {}); }   // zera as tentativas erradas
       await ouvirConfig();
       if (usuarioFb !== u) return;   // saiu enquanto carregava
+      ouvirPerfil(u);
     } catch(e){ msgLogin = "Não foi possível carregar seu perfil: " + msgErro(e); await auth.signOut(); return; }
   }
   authPronto = true;
@@ -321,10 +379,12 @@ function abrirTrocaSenha(obrigatoria){
 /* =====================================================
    PAINEL
    ===================================================== */
+let abaAtual = "";
 function telaPainel(aba){
+  abaAtual = aba;
   desenharSidebar(aba);
   $("#app").innerHTML = `
-  <main class="${{configuracoes: "cfg-pagina", atendimento: "wrap atend"}[aba] || "wrap"}">
+  <main class="${{configuracoes: "cfg-pagina", dashboard: "cfg-pagina", atendimento: "wrap atend"}[aba] || "wrap"}">
     <div id="conteudo"></div>
   </main>
   <div class="toast" id="toast" role="status"></div>`;
@@ -347,9 +407,9 @@ function mostrarSidebar(sim){
 
 function desenharSidebar(aba){
   const itens = [["atendimento", "Atendimento", ICON.file]];
-  if (ehAdmin()) itens.push(["dashboard", "Dashboard", ICON.chart]);
+  if (pode("dashboard")) itens.push(["dashboard", "Dashboard", ICON.chart]);
   itens.push(["configuracoes", "Configurações", ICON.config]);
-  const funcao = ehAdmin() ? "Administrador" : "Atendente", nome = String(perfil.nome || perfil.usuario || "");
+  const funcao = NOME_PERFIL[perfil.perfil] || "Atendente", nome = String(perfil.nome || perfil.usuario || "");
   const assinatura = JSON.stringify([itens.map(i => i[0]), nome, funcao]);
   if (assinatura !== sbAssinatura){   // só redesenha se mudar o usuário, para não perder o foco do teclado
     sbAssinatura = assinatura;
@@ -412,7 +472,7 @@ function iniciarSidebar(){
     $("#principal").classList.add("sb-anim");
     recolherSidebar(sim);
     try { localStorage.setItem(SB_CHAVE, sim ? "1" : "0"); } catch(e){}
-    setTimeout(() => { if (dadosDash && $("#gdia")) graficoDia($("#gdia"), dadosDash.porDia); }, 260);   // o gráfico do Dashboard se ajusta à nova largura
+    setTimeout(redesenharDash, 260);   // o gráfico do Dashboard se ajusta à nova largura
   };
   $("#sbAbrir").onclick = () => abrirGaveta(true);
   $("#sbFundo").onclick = () => { abrirMenuConta(false); abrirGaveta(false); };
@@ -482,6 +542,7 @@ function telaAtendimento(){
         <label>CPF de quem vai assinar <input id="cpfAss" inputmode="numeric" autocomplete="off" placeholder="000.000.000-00"></label>
         <div class="unit-hint"><small>Paciente menor de idade: CPF do responsável. O termo só é aceito com este CPF.</small></div>
         <div class="err" id="err" role="alert"></div>
+        <p class="sem-perm" id="semGerar" hidden>${ICON.cadeado} Seu perfil não gera links. Fale com o administrador.</p>
         <button id="gerar" class="full">${ICON.link} Gerar link</button>
         <div id="res"></div>
       </section>
@@ -495,7 +556,7 @@ function telaAtendimento(){
       <div class="filtros"><input id="hBusca" placeholder="Pedido ou ID do documento" aria-label="Buscar por pedido ou ID">
         <select id="hStatus" aria-label="Status"><option value="">Todos os status</option>${Object.keys(ROT_STATUS).map(s => `<option value="${s}">${NOME_STATUS[s]}</option>`).join("")}</select></div>
       <div id="hLista" class="hist-rola"></div>
-      <p class="hint">Recomeça vazio todos os dias. Os termos de outros dias ficam em <a href="#configuracoes/dados">Configurações → Dados</a>.</p>
+      <p class="hint">Recomeça vazio todos os dias.${pode("dados") ? ' Os termos de outros dias ficam em <a href="#configuracoes/dados">Configurações → Dados</a>.' : ""}</p>
     </section>
 `;
   preencherAtendimento();
@@ -521,13 +582,15 @@ function telaAtendimento(){
 /* Opções do formulário; roda de novo quando o administrador muda as configurações */
 function preencherAtendimento(){
   const fixa = perfil.unidade !== "TODAS", mod = $("#modelo"), un = $("#unidade"), mAtual = mod.value, uAtual = fixa ? perfil.unidade : un.value;
-  const ms = todosModelos().filter(m => m.ativo), us = unidadesAtivas();
-  mod.innerHTML = ms.map(m => `<option value="${esc(m.id)}">${esc(m.nome)}</option>`).join("") || '<option value="">Nenhum termo ativo</option>';
+  const ativos = todosModelos().filter(m => m.ativo && !m.removido), ms = ativos.filter(termoLiberado), us = unidadesAtivas();
+  mod.innerHTML = ms.map(m => `<option value="${esc(m.id)}">${esc(m.nome)}</option>`).join("") || `<option value="">${ativos.length ? "Nenhum termo liberado para o seu usuário" : "Nenhum termo ativo"}</option>`;
   if (ms.some(m => m.id === mAtual)) mod.value = mAtual;
   un.innerHTML = '<option value="">Selecione…</option>' + us.map(x => `<option value="${esc(x[0])}">${esc(x[0])} – ${esc(x[1])}</option>`).join("");
   un.value = us.some(x => x[0] === uAtual) ? uAtual : "";
-  if (fixa) $("#uhint").textContent = un.value ? "Seu usuário gera links só para a sua unidade." : "Sua unidade está inativa. Fale com o administrador.";
+  if (fixa) $("#uhint").textContent = un.value ? "Seu usuário gera links só para a sua unidade." : "Sua unidade está desativada ou foi apagada. Fale com o administrador.";
   $("#pedOpc").textContent = pedidoObrigatorio() ? "" : "(opcional)";
+  if (!$("#gerar").dataset.ocupado) $("#gerar").disabled = !pode("gerar");
+  $("#semGerar").hidden = pode("gerar");
   if ($("#pdfv").dataset.id !== mod.value) mostrarPrevia();
 }
 async function mostrarPrevia(){
@@ -546,13 +609,14 @@ async function mostrarPrevia(){
 async function gerarLink(){
   const err = m => { $("#err").textContent = m; }, b = $("#gerar");
   const modelo = $("#modelo").value, pedido = digits($("#pedido").value), unidade = $("#unidade").value, cpf = $("#cpfAss").value;
-  if (!modelo) return err("Nenhum termo ativo. Peça ao administrador para ativar um termo.");
+  if (!pode("gerar")) return err("Seu perfil não tem permissão para gerar links.");
+  if (!modelo) return err(perfil.termos ? "Nenhum termo liberado para o seu usuário. Fale com o administrador." : "Nenhum termo ativo. Peça ao administrador para ativar um termo.");
   if (pedido && pedido.length < 4) return err("Número do pedido incompleto: use pelo menos 4 dígitos.");
   if (!pedido && pedidoObrigatorio()) return err("Informe o número do pedido.");
   if (!unidade) return err("Selecione a unidade.");
   if (!digits(cpf)) return err("Informe o CPF de quem vai assinar.");
   if (!cpfValido(cpf)) return err("CPF inválido. Confira os números.");
-  err(""); b.disabled = true; b.innerHTML = "Gerando…";
+  err(""); b.disabled = true; b.dataset.ocupado = "1"; b.innerHTML = "Gerando…";
   try {
     const token = aleatorioHex(20), senha = gerarSenha(), id = aleatorioHex(5).toUpperCase(), agora = Math.round(agoraServidor());
     const publico = {id, modelo, pedido, unidade, criadoEm: TS(), expiraEm: agora + CONFIG.VALIDADE_HORAS * 36e5, status: "PENDENTE"};
@@ -582,7 +646,7 @@ async function gerarLink(){
     $("#pedido").value = ""; $("#cpfAss").value = "";
     if (perfil.unidade === "TODAS"){ $("#unidade").value = ""; $("#uhint").textContent = "A unidade é preenchida pelos 2 primeiros dígitos do pedido."; }
   } catch(e){ err(/permission/i.test(String(e && (e.code || e.message))) ? "O banco recusou o link. Verifique se as regras novas (regras-database.json) foram publicadas no Firebase." : "Não foi possível gerar o link: " + msgErro(e)); }
-  b.disabled = false; b.innerHTML = `${ICON.link} Gerar link`;
+  delete b.dataset.ocupado; b.disabled = !pode("gerar"); b.innerHTML = `${ICON.link} Gerar link`;
 }
 
 /* ---------- Histórico do dia (embaixo do Gerar link) ----------
@@ -630,15 +694,16 @@ function statusTermo(t){
 }
 function acoesTermo(t){
   const st = statusReal(t.publico), id = esc(t.publico.id), b = [];
-  if (st === "ASSINADO") b.push(`<button class="ic dl" data-act="dl" title="Baixar termo assinado" aria-label="Baixar termo assinado do documento ${id}">${ICON.dl}</button>`);
-  if (st === "PENDENTE") b.push(`<button class="ic" data-act="copy" title="Copiar a mensagem de novo (link e token)" aria-label="Copiar a mensagem do documento ${id}">${ICON.copy}</button>`);
-  b.push(`<button class="ic" data-act="ver" title="Ver o rastreio" aria-label="Ver o rastreio do documento ${id}">${ICON.olho}</button>`);
-  return `<div class="stc">${b.join("")}</div>`;
+  if (st === "ASSINADO" && pode("baixar")) b.push(`<button class="ic dl" data-act="dl" title="Baixar termo assinado" aria-label="Baixar termo assinado do documento ${id}">${ICON.dl}</button>`);
+  if (st === "PENDENTE" && pode("copiar")) b.push(`<button class="ic" data-act="copy" title="Copiar a mensagem de novo (link e token)" aria-label="Copiar a mensagem do documento ${id}">${ICON.copy}</button>`);
+  if (pode("rastreio")) b.push(`<button class="ic" data-act="ver" title="Ver o rastreio" aria-label="Ver o rastreio do documento ${id}">${ICON.olho}</button>`);
+  return `<div class="stc">${b.join("") || "—"}</div>`;
 }
 async function acaoTermo(e, lista, depois){
   const b = e.target.closest("[data-act]"); if (!b) return;
   const token = b.closest("tr").dataset.token, t = lista.find(x => x.token === token); if (!t) return;
   const act = b.dataset.act, p = t.publico;
+  if (!pode({copy: "copiar", ver: "rastreio", dl: "baixar"}[act])) return toast("Seu perfil não tem permissão para isso.", true);
   if (act === "copy"){
     await copiar(mensagemDo(token, p.pedido, t.senha)); toast(t.senha ? "Mensagem copiada, com link e token" : "Mensagem copiada");
     registrarEvento(token, "COPIADO", "mensagem copiada de novo, por " + perfil.nome); return;
@@ -659,26 +724,16 @@ const ROT_RASTRO = {
   ASSINATURA_FALHOU: ["Tentou assinar, mas não concluiu", "erro"], ASSINADO: ["Termo assinado", "ok"], COPIADO: ["Mensagem copiada", ""], PDF_BAIXADO: ["PDF assinado baixado", ""],
   CANCELADO: ["Link cancelado", "erro"], EXPIRADO: ["Link expirou", "erro"], ABERTO_ANTIGO: ["Paciente abriu o link", ""]
 };
-let rastreioToken = null, rastreioDepois = null, rastreioVisto = "", fecharRastreio = () => {};
+let rastreioToken = null, rastreioDepois = null, rastreioVisto = "", rastreioJan = null;
 function abrirRastreio(token, depois){
-  fecharRastreio();
   rastreioToken = token; rastreioDepois = depois; rastreioVisto = "";
-  const d = document.createElement("div"), botao = document.activeElement;
-  d.id = "rastreio"; d.className = "modal";
-  d.innerHTML = `<div class="card modal-c modal-g rastreio" role="dialog" aria-modal="true" aria-labelledby="rsT">
-    <div class="lh"><h2 id="rsT">Rastreio do termo</h2><button class="ic" id="rsX" title="Fechar" aria-label="Fechar">${ICON.x}</button></div>
-    <div id="rsCorpo" class="modal-rola"><p class="vazio">Carregando…</p></div></div>`;
-  document.body.appendChild(d);
-  const tecla = e => { if (e.key === "Escape") fechar(); };
-  const fechar = fecharRastreio = () => { if (!d.isConnected) return; d.remove(); document.removeEventListener("keydown", tecla); fecharRastreio = () => {}; if (botao && botao.isConnected) botao.focus(); };
-  document.addEventListener("keydown", tecla);
-  desligar.push(fechar);
-  $("#rsX").onclick = fechar; d.onclick = e => { if (e.target === d) fechar(); };
-  $("#rsX").focus();
+  const j = rastreioJan = abrirJanela({id: "rastreio", titulo: "Rastreio do termo", sub: "Carregando…", classe: "rastreio"});
+  j.corpo.id = "rsCorpo"; j.corpo.innerHTML = '<p class="vazio">Carregando…</p>';
+  $(".jan-x", j.d).id = "rsX";
   atualizarRastreio();
 }
 async function atualizarRastreio(){
-  const token = rastreioToken, el = $("#rsCorpo"); if (!el) return;
+  const token = rastreioToken, el = $("#rsCorpo"), j = rastreioJan; if (!el) return;
   let t;
   try { t = (await db.ref("termos/" + token).once("value")).val(); } catch(e){ el.innerHTML = `<p class="vazio erro">${esc(msgErro(e))}</p>`; return; }
   if (!$("#rsCorpo") || rastreioToken !== token || !t) return;
@@ -692,13 +747,18 @@ async function atualizarRastreio(){
   if (c) ev.push({em: c.em, tipo: "CANCELADO", detalhe: "por " + c.nome});
   if (st === "EXPIRADO") ev.push({em: p.expiraEm, tipo: "EXPIRADO", detalhe: "sem assinatura"});
   ev.sort((a, b) => (a.em || 0) - (b.em || 0));
-  const info = [["Pedido", p.pedido || "Sem nº"], ["Documento", p.id], ["Termo", nomeModelo(p.modelo)], ["UC", p.unidade], ["Gerado", fmt(p.criadoEm)], ["Vence", fmt(p.expiraEm)]];
-  el.innerHTML = `<div class="rs-topo"><dl class="rs-info">${info.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>${tagStatus(t)}</div>
-    <ol class="rastro">${ev.map(x => { const [rot, cls] = ROT_RASTRO[x.tipo] || [x.tipo, ""]; return `<li class="${cls}"><time>${esc(fmtS(x.em))}</time><b>${esc(rot)}</b>${x.detalhe ? `<small>${esc(x.detalhe)}</small>` : ""}</li>`; }).join("")}</ol>
-    <p class="hint">Os passos do paciente são registrados pelo aparelho dele. O status e a assinatura são conferidos pelo banco.</p>
-    ${st === "PENDENTE" ? `<div class="row"><button class="sec" id="rsCopia">${ICON.copy} Copiar a mensagem de novo</button><button class="sec perigo" id="rsCancela">${ICON.x} Cancelar este link</button></div>` : ""}`;
-  if (st !== "PENDENTE") return;
-  $("#rsCopia").onclick = async () => { await copiar(mensagemDo(token, p.pedido, t.senha)); toast("Mensagem copiada, com link e token"); registrarEvento(token, "COPIADO", "mensagem copiada de novo, por " + perfil.nome); };
+  const fim = st === "ASSINADO" ? ["Assinado em", fmt(p.assinadoEm)] : st === "CANCELADO" ? ["Cancelado em", fmt(c && c.em)] : [st === "EXPIRADO" ? "Venceu em" : "Vence em", fmt(p.expiraEm)];
+  const info = [["Pedido", p.pedido || "Sem nº"], ["Documento", p.id], ["Unidade", nomeUnidade(p.unidade)], ["Termo", nomeModelo(p.modelo), "largo"],
+    ["Gerado em", fmt(p.criadoEm)], ["Gerado por", t.criadoPor ? t.criadoPor.nome : "—"], fim];
+  j.subtitulo(`${p.pedido ? "Pedido " + p.pedido : "Sem nº do pedido"} · Documento ${p.id}`);
+  j.topo.innerHTML = tagStatus(t);
+  const copia = st === "PENDENTE" && pode("copiar"), cancela = st === "PENDENTE" && pode("cancelar");
+  el.innerHTML = secaoJanela(ICON.file, "Informações", `<dl class="rs-info">${info.map(([k, v, cl]) => `<div${cl ? ` class="${cl}"` : ""}><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`)
+    + secaoJanela(ICON.hist, "Rastreabilidade", `<ol class="rastro">${ev.map(x => { const [rot, cls] = ROT_RASTRO[x.tipo] || [x.tipo, ""]; return `<li class="${cls}"><time>${esc(fmtS(x.em))}</time><b>${esc(rot)}</b>${x.detalhe ? `<small>${esc(x.detalhe)}</small>` : ""}</li>`; }).join("")}</ol>
+      <p class="hint rs-nota">Os passos do paciente são registrados pelo aparelho dele. O status e a assinatura são conferidos pelo banco.</p>`, `<small>${ev.length} registro${ev.length === 1 ? "" : "s"}</small>`)
+    + (copia || cancela ? `<div class="jan-acoes">${copia ? `<button type="button" class="sec" id="rsCopia">${ICON.copy} Copiar a mensagem de novo</button>` : ""}${cancela ? `<button type="button" class="sec perigo" id="rsCancela">${ICON.x} Cancelar este link</button>` : ""}</div>` : "");
+  if (copia) $("#rsCopia").onclick = async () => { await copiar(mensagemDo(token, p.pedido, t.senha)); toast("Mensagem copiada, com link e token"); registrarEvento(token, "COPIADO", "mensagem copiada de novo, por " + perfil.nome); };
+  if (!cancela) return;
   $("#rsCancela").onclick = async () => {
     const b = $("#rsCancela");
     if (!b.classList.contains("armado")){ b.classList.add("armado"); b.textContent = "Clique de novo para cancelar"; setTimeout(() => { if (b.isConnected){ b.classList.remove("armado"); b.innerHTML = `${ICON.x} Cancelar este link`; } }, 4000); return; }
@@ -731,7 +791,7 @@ async function baixarAssinado(token){
   else toast("Atenção: o PDF gerado difere do registrado na assinatura (o modelo do termo pode ter mudado).", true);
 }
 
-/* ---------- Aba Usuários (somente ADMIN de TODAS as unidades) ---------- */
+/* ---------- Contas de acesso (somente ADMIN de TODAS as unidades) ---------- */
 let appSecundario = null;
 function authSecundario(){   // cria contas sem desconectar o administrador
   if (!appSecundario){
@@ -746,20 +806,78 @@ async function criarContaAuth(usuario, versao, senha){
   const uid = cred.user.uid; await sec.signOut();
   return uid;
 }
-let listaUsuarios = [];
+
 /* =====================================================
-   CONFIGURAÇÕES · Gerais, Usuário, Termos e Dados
+   JANELA (pop-up) com faixa azul no topo
+   Usada no rastreio, nos termos, nas unidades e nos usuários.
+   fixa: true não fecha ao clicar fora (formulários).
+   ===================================================== */
+let seqJanela = 0;
+function abrirJanela({id = "", titulo, sub = "", topo = "", classe = "", fixa = false}){
+  const ant = id && document.getElementById(id);
+  if (ant && ant._fechar) ant._fechar();
+  const d = document.createElement("div"), n = "janT" + (++seqJanela), botao = document.activeElement;
+  d.className = "modal"; if (id) d.id = id;
+  d.innerHTML = `<div class="card modal-c modal-g jan ${classe}" role="dialog" aria-modal="true" aria-labelledby="${n}">
+    <header class="jan-cab"><div class="jan-tit"><h2 id="${n}"></h2><p class="jan-sub"></p></div><div class="jan-topo">${topo}</div>
+      <button type="button" class="ic jan-x" title="Fechar" aria-label="Fechar">${ICON.x}</button></header>
+    <div class="jan-corpo modal-rola"></div></div>`;
+  const sp = $(".jan-sub", d), subtitulo = s => { sp.textContent = s || ""; sp.hidden = !s; };
+  $("h2", d).textContent = titulo; subtitulo(sub);
+  document.body.appendChild(d);
+  const tecla = e => { if (e.key === "Escape" && [...document.querySelectorAll(".modal")].pop() === d) fechar(); };
+  const fechar = () => {
+    document.removeEventListener("keydown", tecla);
+    if (!d.isConnected) return;
+    d.remove(); if (botao && botao.isConnected) botao.focus();
+  };
+  d._fechar = fechar;
+  document.addEventListener("keydown", tecla);
+  desligar.push(fechar);
+  let fora = false;   // só fecha se o clique começou e terminou fora da janela
+  d.onpointerdown = e => { fora = e.target === d; };
+  d.onclick = e => { if (!fixa && fora && e.target === d) fechar(); };
+  $(".jan-x", d).onclick = fechar;
+  $(".jan-x", d).focus();
+  return {d, corpo: $(".jan-corpo", d), topo: $(".jan-topo", d), subtitulo, fechar};
+}
+/* Seção da janela: título numa faixa azul clara, conteúdo embaixo */
+const secaoJanela = (icone, titulo, conteudo, extra = "") => `<section class="jan-sec"><h3 class="jan-sec-t">${icone}<span>${titulo}</span>${extra}</h3><div class="jan-sec-c">${conteudo}</div></section>`;
+/* Confirmação de algo que não se desfaz (apagar). aviso pode ser texto ou uma promessa de texto. */
+function confirmar({titulo, sub, texto, aviso = "", botao, acao}){
+  const j = abrirJanela({titulo, sub, classe: "jan-p"});
+  j.corpo.innerHTML = `<p class="jan-txt"></p><div class="jan-alerta"></div><div class="err" role="alert"></div>
+    <div class="jan-acoes"><button type="button" class="sec" data-volta>Voltar</button><button type="button" class="perigo-f" data-ok>${ICON.lixo}<span></span></button></div>`;
+  $(".jan-txt", j.corpo).textContent = texto;
+  $("[data-ok] span", j.corpo).textContent = botao;
+  Promise.resolve(aviso).then(a => { if (j.d.isConnected) $(".jan-alerta", j.corpo).textContent = a || ""; });
+  $("[data-volta]", j.corpo).onclick = j.fechar;
+  $("[data-ok]", j.corpo).onclick = async e => {
+    const b = e.currentTarget; b.disabled = true;
+    try { if (await acao()) return j.fechar(); }
+    catch(err){ $(".err", j.corpo).textContent = "Não foi possível concluir: " + msgErro(err); }
+    b.disabled = false;
+  };
+  return j;
+}
+/* Interruptor de ligar e desligar (um checkbox com cara de chave) */
+const interruptor = (attrs, ligado, rotulo, travado = false) => `<input type="checkbox" class="tg" role="switch" ${attrs} ${ligado ? "checked" : ""} ${travado ? "disabled" : ""} aria-label="${esc(rotulo)}">`;
+const linhaChave = (titulo, desc, chaveHtml) => `<div class="linha"><div class="linha-txt"><b>${titulo}</b><small>${desc}</small></div>${chaveHtml}</div>`;
+
+/* =====================================================
+   CONFIGURAÇÕES · Gerais, Usuários, Termos e Dados
    Endereço: #configuracoes/{aba}/{subaba}
    ===================================================== */
 function abasConfig(){
   const geral = ehAdminGeral(), l = [];
   if (geral) l.push({id: "gerais", nome: "Gerais", sub: "O que vale para todas as solicitações.", dica: "Pedido e unidades.",
     subs: [["solicitacao", "Solicitação", cfgSolicitacao], ["unidades", "Unidades", cfgUnidades]]});
-  l.push({id: "usuario", nome: "Usuário", sub: geral ? "Quem acessa o sistema e o que pode fazer." : "Seus dados de acesso.", dica: geral ? "Acessos e senhas." : "Sua senha.",
-    subs: [["usuarios", geral ? "Usuários" : "Meu usuário", geral ? telaUsuarios : cfgMeuUsuario]]});
+  if (geral) l.push({id: "usuario", nome: "Usuários", sub: "Quem acessa o sistema e o que cada perfil pode fazer.", dica: "Acessos, senhas e permissões.",
+    subs: [["lista", "Usuários", cfgUsuarios], ["gerenciar", "Gerenciar", cfgGerenciar], ["permissoes", "Permissões", cfgPermissoes]]});
+  else l.push({id: "usuario", nome: "Usuário", sub: "Seus dados de acesso.", dica: "Sua senha.", subs: [["meu", "Meu usuário", cfgMeuUsuario]]});
   if (geral) l.push({id: "termos", nome: "Termos", sub: "Os PDFs que podem ser escolhidos no Atendimento.", dica: "Cadastro dos termos em PDF.",
     subs: [["cadastrados", "Cadastrados", cfgTermos], ["novo", "Novo termo", cfgNovoTermo]]});
-  l.push({id: "dados", nome: "Dados", sub: perfil.unidade === "TODAS" ? "Status de todos os termos gerados." : "Status de todos os termos da sua unidade.", dica: "Auditoria dos termos.",
+  if (pode("dados")) l.push({id: "dados", nome: "Dados", sub: perfil.unidade === "TODAS" ? "Status de todos os termos gerados." : "Status de todos os termos da sua unidade.", dica: "Auditoria dos termos.",
     subs: [["termos", "Status dos termos", cfgDados]].concat(geral ? [["historico", "Histórico de eventos", cfgHistorico]] : [])});
   return l;
 }
@@ -774,7 +892,7 @@ function telaConfiguracoes(){
         <nav class="cfg-seg" aria-label="Configurações">${abas.map(x => `<a href="#configuracoes/${x.id}" ${x === aba ? 'aria-current="page"' : ""}>${x.nome}</a>`).join("")}</nav>
         <span class="cfg-dica">${aba.dica}</span></div>
       <nav class="cfg-subs" aria-label="${aba.nome}">${aba.subs.map(x => `<a href="#configuracoes/${aba.id}/${x[0]}" ${x === sub ? 'aria-current="page"' : ""}>${x[1]}</a>`).join("")}</nav>
-      ${ehAdminGeral() && !cfgLiberada ? `<div class="cfg-aviso">${ICON.alert}<span><b>Regras do banco desatualizadas</b> Publique o arquivo regras-database.json no Firebase para salvar configurações, unidades e termos.</span></div>` : ""}
+      ${ehAdminGeral() && !cfgLiberada ? `<div class="cfg-aviso">${ICON.alert}<span><b>Regras do banco desatualizadas</b> Publique o arquivo regras-database.json no Firebase para salvar configurações, unidades, termos e permissões.</span></div>` : ""}
       <div id="cfgCorpo"></div>
     </section></div>`;
   sub[2]();
@@ -784,147 +902,525 @@ async function salvarConfig(gravar, ok, detalhe, evento = "CONFIG_SALVA"){
   catch(e){ toast("Não foi possível salvar: " + msgErro(e), true); return false; }
 }
 
-/* ---------- Gerais ---------- */
+/* ---------- Gerais · Solicitação ---------- */
 function cfgSolicitacao(){
-  $("#cfgCorpo").innerHTML = `
-    <section class="card"><h2>Número do pedido</h2>
-      <p class="hint">Se não for obrigatório, a atendente pode gerar o link sem informar o pedido.</p>
-      <label class="chk"><input type="checkbox" id="cPedido" ${pedidoObrigatorio() ? "checked" : ""}><span>Exigir o número do pedido para gerar o link</span></label></section>
-`;
+  $("#cfgCorpo").innerHTML = `<section class="card"><h2>Solicitação</h2>
+    <p class="hint">Ligue ou desligue o que é exigido para gerar o link no Atendimento.</p>
+    <div class="linhas">${linhaChave("Exigir o número do pedido", "Desligado, a atendente pode gerar o link sem informar o pedido.", interruptor('id="cPedido"', pedidoObrigatorio(), "Exigir o número do pedido"))}</div></section>`;
   $("#cPedido").onchange = async e => {
     const v = e.target.checked;
     if (!await salvarConfig(() => db.ref("config/geral/pedidoObrigatorio").set(v), v ? "Pedido agora é obrigatório" : "Pedido agora é opcional", "pedido obrigatório = " + v)) e.target.checked = !v;
   };
 }
 
-/* Unidades não são apagadas: os termos já gerados continuam apontando para elas */
+/* ---------- Gerais · Unidades ----------
+   Apagar tira a unidade da lista e do Atendimento. Os termos já gerados guardam o código
+   e o nome da unidade, então os PDFs assinados não mudam. */
 function cfgUnidades(){
-  $("#cfgCorpo").innerHTML = `
-    <section class="card"><h2>Nova unidade</h2>
-      <p class="hint">O código são os 2 primeiros dígitos do número do pedido.</p>
-      <div class="cfg-linha"><input id="unCod" inputmode="numeric" maxlength="2" placeholder="Código" aria-label="Código da unidade">
-        <input id="unNome" class="cresce" maxlength="60" placeholder="Nome da unidade" aria-label="Nome da unidade"><button id="unOk">Cadastrar unidade</button></div></section>
-    <section class="card"><h2>Unidades cadastradas</h2>
-      <p class="hint">Unidade inativa não aparece no Atendimento.</p><div id="cfgUnidades"></div></section>`;
+  $("#cfgCorpo").innerHTML = `<section class="card"><div class="lh"><h2>Unidades cadastradas</h2>
+      <button type="button" class="ic mais" id="unNova" title="Adicionar unidade" aria-label="Adicionar unidade">${ICON.mais}</button></div>
+    <p class="hint">O código são os 2 primeiros dígitos do número do pedido. Unidade desativada não aparece no Atendimento.</p>
+    <div id="cfgUnidades"></div></section>`;
   desenharUnidades();
-  $("#unCod").oninput = e => { e.target.value = digits(e.target.value).slice(0, 2); };
-  $("#unOk").onclick = async () => {
-    const c = $("#unCod").value, nome = $("#unNome").value.trim();
-    if (c.length !== 2) return toast("O código precisa ter 2 dígitos.", true);
-    if (!nome) return toast("Informe o nome da unidade.", true);
-    if (UNIDADES.some(u => u[0] === c)) return toast("Já existe uma unidade com o código " + c + ".", true);
-    if (await gravarUnidade(c, nome, true, "Unidade cadastrada") && $("#unCod")){ $("#unCod").value = ""; $("#unNome").value = ""; }
-  };
+  $("#unNova").onclick = () => formUnidade(null);
   $("#cfgUnidades").onclick = e => {
-    const b = e.target.closest("[data-act=nome]"); if (!b) return;
-    const tr = b.closest("tr"); gravarUnidade(tr.dataset.cod, $("[data-nome]", tr).value.trim(), $("[data-ativa]", tr).checked, "Unidade salva");
+    const b = e.target.closest("[data-act]"); if (!b) return;
+    const u = UNIDADES.find(x => x[0] === b.closest("[data-cod]").dataset.cod); if (!u) return;
+    if (b.dataset.act === "editar") formUnidade(u); else apagarUnidade(u);
   };
   $("#cfgUnidades").onchange = async e => {
     if (!e.target.matches("[data-ativa]")) return;
-    const c = e.target.closest("tr").dataset.cod, u = UNIDADES.find(x => x[0] === c), v = e.target.checked;
+    const c = e.target.closest("[data-cod]").dataset.cod, u = UNIDADES.find(x => x[0] === c), v = e.target.checked;
     if (!await gravarUnidade(c, u[1], v, v ? "Unidade ativada" : "Unidade desativada") && $("#cfgUnidades")) desenharUnidades();
   };
 }
 function gravarUnidade(cod, nome, ativa, ok){
-  if (!nome){ toast("Informe o nome da unidade.", true); return Promise.resolve(false); }
+  return gravarUnidades({["config/unidades/" + cod]: {nome, ativa}}, ok, `unidade ${cod} – ${nome} · ${ativa ? "ativa" : "inativa"}`);
+}
+function gravarUnidades(muda, ok, detalhe){
   const todas = {};   // grava a lista inteira: na 1ª vez, leva junto as unidades que vinham no sistema
   UNIDADES.forEach(u => { todas["config/unidades/" + u[0]] = {nome: u[1], ativa: u[2] !== false}; });
-  todas["config/unidades/" + cod] = {nome, ativa};
-  return salvarConfig(() => db.ref().update(todas), ok, `unidade ${cod} – ${nome} · ${ativa ? "ativa" : "inativa"}`);
+  return salvarConfig(() => db.ref().update(Object.assign(todas, muda)), ok, detalhe);
 }
 function desenharUnidades(){
-  $("#cfgUnidades").innerHTML = `<div class="tbw"><table class="tb cfg-tb"><thead><tr><th>Código</th><th>Nome</th><th>Ativa</th><th></th></tr></thead><tbody>${UNIDADES.map(u =>
-    `<tr data-cod="${esc(u[0])}"><td><b>${esc(u[0])}</b></td><td><input data-nome maxlength="60" value="${esc(u[1])}" aria-label="Nome da unidade ${esc(u[0])}"></td>
-     <td><input type="checkbox" data-ativa ${u[2] !== false ? "checked" : ""} aria-label="Unidade ${esc(u[0])} ativa"></td><td><button class="linkbtn2" data-act="nome">Salvar nome</button></td></tr>`).join("")}</tbody></table></div>`;
+  const el = $("#cfgUnidades"); if (!el) return;
+  el.innerHTML = `<ul class="linhas">${UNIDADES.map(u => { const at = u[2] !== false; return `<li class="linha${at ? "" : " fora"}" data-cod="${esc(u[0])}">
+      <span class="un-cod">${esc(u[0])}</span>
+      <div class="linha-txt"><b>${esc(u[1])}</b><small>${at ? "Ativa · aparece no Atendimento" : "Desativada · não aparece no Atendimento"}</small></div>
+      <div class="linha-acoes">${interruptor("data-ativa", at, `Unidade ${u[0]} – ${u[1]} ativa`)}
+        <button type="button" class="ic" data-act="editar" title="Editar unidade" aria-label="Editar a unidade ${esc(u[0])}">${ICON.lapis}</button>
+        <button type="button" class="ic perigo" data-act="apagar" title="Apagar unidade" aria-label="Apagar a unidade ${esc(u[0])}">${ICON.lixo}</button></div></li>`; }).join("")}</ul>`;
+}
+/* Mesma janela para cadastrar e para editar */
+function formUnidade(u){
+  const j = abrirJanela({titulo: u ? "Editar unidade" : "Nova unidade", sub: u ? `${u[0]} – ${u[1]}` : "Cadastre uma unidade de atendimento.", classe: "jan-p", fixa: true});
+  j.corpo.innerHTML = `<div class="jan-form">
+    <label>Código <input id="unCod" inputmode="numeric" maxlength="2" autocomplete="off" placeholder="Ex.: 23" ${u ? "disabled" : ""}></label>
+    <small class="hint campo-dica">${u ? "O código não muda: os termos já gerados usam ele." : "Os 2 primeiros dígitos do número do pedido."}</small>
+    <label>Nome da unidade <input id="unNome" maxlength="60" autocomplete="off" placeholder="Ex.: Salesianos"></label>
+    ${linhaChave("Unidade ativa", "Desativada, não aparece no Atendimento.", interruptor('id="unAtiva"', u ? u[2] !== false : true, "Unidade ativa"))}
+    <div class="err" id="unErr" role="alert"></div>
+    <div class="jan-acoes"><button type="button" class="sec" data-volta>Cancelar</button><button type="button" id="unOk">${u ? "Salvar alterações" : "Cadastrar unidade"}</button></div></div>`;
+  if (u){ $("#unCod").value = u[0]; $("#unNome").value = u[1]; }
+  $("#unCod").oninput = e => { e.target.value = digits(e.target.value).slice(0, 2); };
+  $("[data-volta]", j.corpo).onclick = j.fechar;
+  (u ? $("#unNome") : $("#unCod")).focus();
+  const enviar = async () => {
+    const c = $("#unCod").value, nome = $("#unNome").value.trim(), ativa = $("#unAtiva").checked, err = m => { $("#unErr").textContent = m; };
+    if (c.length !== 2) return err("O código precisa ter 2 dígitos.");
+    if (!nome) return err("Informe o nome da unidade.");
+    if (!u && UNIDADES.some(x => x[0] === c)) return err("Já existe uma unidade com o código " + c + ".");
+    if (u && nome === u[1] && ativa === (u[2] !== false)) return j.fechar();
+    err(""); $("#unOk").disabled = true;
+    if (await gravarUnidade(c, nome, ativa, u ? "Unidade salva" : "Unidade cadastrada")) j.fechar();
+    else if ($("#unOk")) $("#unOk").disabled = false;
+  };
+  $("#unOk").onclick = enviar;
+  j.corpo.onkeydown = e => { if (e.key === "Enter" && e.target.matches("input:not([type=checkbox])")) enviar(); };
+}
+async function usuariosDaUnidade(c){
+  try { const s = await db.ref("usuarios").once("value"); let n = 0; s.forEach(x => { const v = x.val(); if (v && v.unidade === c && !v.substituido && !v.apagado) n++; }); return n; }
+  catch(e){ return 0; }
+}
+function apagarUnidade(u){
+  if (UNIDADES.length <= 1) return toast("Mantenha pelo menos uma unidade cadastrada.", true);
+  confirmar({titulo: "Apagar unidade", sub: `${u[0]} – ${u[1]}`, botao: "Apagar unidade",
+    texto: "A unidade sai da lista e do Atendimento. Os termos já gerados nela continuam guardados, e os PDFs assinados não mudam.",
+    aviso: usuariosDaUnidade(u[0]).then(n => n ? `${n === 1 ? "1 usuário está" : n + " usuários estão"} nesta unidade e não ${n === 1 ? "vai" : "vão"} conseguir gerar links até ${n === 1 ? "ser movido" : "serem movidos"} para outra unidade em Usuários → Gerenciar.` : ""),
+    acao: () => gravarUnidades({["config/unidades/" + u[0]]: null}, "Unidade apagada", `unidade ${u[0]} – ${u[1]} apagada`)});
 }
 
 /* ---------- Usuário (quem não é administrador geral vê só o próprio) ---------- */
 function cfgMeuUsuario(){
   $("#cfgCorpo").innerHTML = `<section class="card"><h2>Meu usuário</h2>
-    <div class="meu-usuario"><div><b>${esc(perfil.nome)}</b><br><small>usuário: ${esc(perfil.usuario || "")} · ${perfil.unidade === "TODAS" ? "Todas as unidades" : esc(nomeUnidade(perfil.unidade))} · ${ehAdmin() ? "Administrador" : "Atendente"}</small></div>
+    <div class="meu-usuario"><div><b>${esc(perfil.nome)}</b><br><small>usuário: ${esc(perfil.usuario || "")} · ${perfil.unidade === "TODAS" ? "Todas as unidades" : esc(nomeUnidade(perfil.unidade))} · ${esc(NOME_PERFIL[perfil.perfil] || perfil.perfil)}</small></div>
     <button class="linkbtn2" id="minhaSenha">Alterar senha</button></div></section>`;
   $("#minhaSenha").onclick = () => abrirTrocaSenha();
 }
 
-/* ---------- Termos ----------
-   O PDF assinado é refeito a partir do termo original. Por isso um termo cadastrado não é
-   editado nem apagado: para mudar o texto, cadastre outro e desative o antigo. */
-function cfgTermos(){
-  $("#cfgCorpo").innerHTML = `<section class="card"><h2>Termos cadastrados</h2>
-    <p class="hint">Só os ativos aparecem no Atendimento. Para mudar o texto de um termo, cadastre um novo e desative o antigo: os já assinados continuam disponíveis.</p>
-    <div id="cfgTermos"></div></section><div id="cfgPrevia"></div>`;
-  desenharTermos();
-  $("#cfgTermos").onchange = async e => {
-    const id = e.target.closest("tr").dataset.id, v = e.target.checked;
-    const caminho = MODELOS[id] ? "config/geral/termoPadraoAtivo" : "modelos/" + id + "/ativo";
-    if (!await salvarConfig(() => db.ref(caminho).set(v), v ? "Termo ativado" : "Termo desativado", `${nomeModelo(id)} · ativo = ${v}`, "TERMO_SALVO") && $("#cfgTermos")) desenharTermos();
+/* ---------- Usuários · lista, gerenciar e permissões (somente ADMIN de TODAS) ---------- */
+let todosUsuarios = [], listaUsuarios = [];   // todos: inclui os substituídos (troca de senha) e os apagados
+function ouvirUsuarios(desenhar){
+  const ref = db.ref("usuarios");
+  const cb = ref.on("value", snap => {
+    const t = []; snap.forEach(c => { const v = c.val(); if (v) t.push(Object.assign({uid: c.key}, v)); });
+    todosUsuarios = t;
+    listaUsuarios = t.filter(u => !u.substituido && !u.apagado).sort((a, b) => String(a.nome).localeCompare(String(b.nome), "pt-BR"));
+    desenhar("");
+  }, e => desenhar(msgErro(e)));
+  desligar.push(() => ref.off("value", cb));
+}
+const proximaVersao = usuario => 1 + Math.max(0, ...todosUsuarios.filter(x => x.usuario === usuario).map(x => x.versao || 1));
+const nomeUn = c => c === "TODAS" ? "Todas as unidades" : nomeUnidade(c);
+const inicial = s => (Array.from(String(s || "").trim())[0] || "?").toUpperCase();
+const tagPerfil = p => `<span class="pf ${esc(String(p || "").toLowerCase())}">${esc(NOME_PERFIL[p] || p)}</span>`;
+const tagAtivo = u => u.ativo ? '<span class="st ok">Ativo</span>' : '<span class="st exp">Inativo</span>';
+function termosDoUsuario(u){
+  if (!u.termos) return "Todos os termos";
+  const l = todosModelos().filter(m => !m.removido && u.termos[familiaDe(m)]).map(m => m.curto || m.nome);
+  return l.length ? l.join(" · ") : "Nenhum termo";
+}
+const buscaUsuario = (u, q) => !q || String(u.nome).toLowerCase().includes(q) || String(u.usuario).includes(q);
+
+function cfgUsuarios(){
+  $("#cfgCorpo").innerHTML = `<div class="filtros"><input id="uBusca" placeholder="Buscar por nome ou usuário" aria-label="Buscar usuário">
+      <select id="uFiltro" aria-label="Perfil"><option value="">Todos os perfis</option>${Object.entries(NOME_PERFIL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+      <small id="uConta"></small></div>
+    <div id="uCartoes" class="u-cartoes"><p class="vazio">Carregando…</p></div>
+    <p class="hint">Clique num usuário para ver os dados e alterar a senha. Para cadastrar, editar ou apagar, use <a href="#configuracoes/usuario/gerenciar">Gerenciar</a>.</p>`;
+  const el = $("#uCartoes");
+  const desenhar = erro => {
+    if (!el.isConnected) return;
+    if (erro) return el.innerHTML = `<p class="vazio erro">${esc(erro)}</p>`;
+    const q = $("#uBusca").value.trim().toLowerCase(), f = $("#uFiltro").value, l = listaUsuarios.filter(u => buscaUsuario(u, q) && (!f || u.perfil === f));
+    $("#uConta").textContent = `${l.length} de ${listaUsuarios.length} usuário${listaUsuarios.length === 1 ? "" : "s"}`;
+    el.innerHTML = !l.length ? '<p class="vazio">Nenhum usuário neste filtro.</p>' : l.map(u => { const eu = u.uid === usuarioFb.uid;
+      return `<button type="button" class="u-cartao livre${u.ativo ? "" : " fora"}" data-uid="${esc(u.uid)}" aria-label="Ver os dados de ${esc(u.nome)}">
+        <span class="u-av ${esc(String(u.perfil).toLowerCase())}" aria-hidden="true">${esc(inicial(u.nome))}</span>
+        <b class="u-nome">${esc(u.nome)}</b><small class="u-login">${esc(u.usuario)}${eu ? " · você" : ""}</small>
+        <span class="u-un">${esc(nomeUn(u.unidade))}</span>
+        <span class="u-tags">${tagPerfil(u.perfil)}${tagAtivo(u)}</span></button>`; }).join("");
   };
-  $("#cfgTermos").onclick = async e => {
-    const b = e.target.closest("[data-act=ver]"); if (!b) return;
-    const id = b.closest("tr").dataset.id; b.disabled = true;
+  ouvirUsuarios(desenhar);
+  $("#uBusca").oninput = $("#uFiltro").onchange = () => desenhar("");
+  el.onclick = e => { const c = e.target.closest("[data-uid]"); if (c) abrirUsuario(c.dataset.uid); };
+}
+/* Janela com os dados do usuário e o botão de alterar a senha */
+function abrirUsuario(uid){
+  const u = listaUsuarios.find(x => x.uid === uid); if (!u) return;
+  const eu = u.uid === usuarioFb.uid;
+  const j = abrirJanela({titulo: u.nome, sub: "usuário: " + u.usuario + (eu ? " · você" : ""), topo: tagAtivo(u), classe: "jan-m"});
+  const info = [["Unidade", nomeUn(u.unidade)], ["Perfil", NOME_PERFIL[u.perfil] || u.perfil], ["Status", u.ativo ? "Ativo" : "Inativo"], ["Termos que pode gerar", termosDoUsuario(u), "largo"]];
+  j.corpo.innerHTML = secaoJanela(ICON.user, "Dados do usuário", `<dl class="rs-info">${info.map(([k, v, c]) => `<div${c ? ` class="${c}"` : ""}><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`)
+    + secaoJanela(ICON.cadeado, "Senha", `<div id="uSenhaArea"><p class="hint">${eu ? "Troque a sua senha informando a senha atual." : "Defina uma senha nova. A pessoa passa a entrar com ela."}</p>
+        <button type="button" class="sec" id="uSenha">${ICON.cadeado} Alterar senha</button></div>`)
+    + `<div class="jan-acoes">${eu ? "" : `<button type="button" class="sec" id="uEditar">${ICON.lapis} Editar usuário</button>`}<button type="button" data-volta>Fechar</button></div>`;
+  $("[data-volta]", j.corpo).onclick = j.fechar;
+  if ($("#uEditar")) $("#uEditar").onclick = () => { j.fechar(); formUsuario(u); };
+  $("#uSenha").onclick = () => {
+    if (eu){ j.fechar(); return abrirTrocaSenha(); }
+    const area = $("#uSenhaArea");
+    area.innerHTML = `<div class="jan-form"><label>Nova senha <input type="password" id="uNs1" autocomplete="new-password" placeholder="8+ caracteres, com número e símbolo"></label>
+      <label>Repita a nova senha <input type="password" id="uNs2" autocomplete="new-password"></label>
+      <div class="err" id="uNsErr" role="alert"></div><button type="button" id="uNsOk">${ICON.ok} Salvar nova senha</button></div>`;
+    $("#uNs1").focus();
+    $("#uNsOk").onclick = async () => {
+      const s = $("#uNs1").value, b = $("#uNsOk"), err = m => { $("#uNsErr").textContent = m; };
+      if (!senhaForte(s)) return err(REGRA_SENHA);
+      if (s !== $("#uNs2").value) return err("As duas senhas não são iguais.");
+      err(""); b.disabled = true; b.textContent = "Salvando…";
+      try { await novaSenhaPara(u, s); toast("Nova senha definida para " + u.usuario); j.fechar(); }
+      catch(e){ err(erroAuth(e)); b.disabled = false; b.innerHTML = `${ICON.ok} Salvar nova senha`; }
+    };
+  };
+}
+/* Nova senha: o Firebase não deixa um navegador trocar a senha de outra pessoa, então o sistema
+   cria uma conta nova para o mesmo usuário (mesmo nome, unidade, perfil e termos) e desativa a antiga. */
+async function novaSenhaPara(u, senha){
+  const versao = proximaVersao(u.usuario), novoUid = await criarContaAuth(u.usuario, versao, senha), email = emailInterno(u.usuario, versao);
+  const reg = {nome: u.nome, usuario: u.usuario, email, unidade: u.unidade, perfil: u.perfil, ativo: u.ativo === true, versao};
+  if (u.termos) reg.termos = u.termos;
+  await db.ref().update({
+    ["usuarios/" + novoUid]: reg,
+    ["usuarios/" + u.uid + "/ativo"]: false,
+    ["usuarios/" + u.uid + "/substituido"]: true,
+    [chaveLogin(u.usuario)]: {email, uid: novoUid}
+  });
+  auditar("USUARIO_SALVO", {}, `nova senha: ${u.usuario}`);
+}
+
+function cfgGerenciar(){
+  $("#cfgCorpo").innerHTML = `<section class="card"><div class="lh"><h2>Gerenciar usuários</h2><button type="button" id="uNovo">${ICON.mais} Novo usuário</button></div>
+    <p class="hint">Crie, edite ou apague usuários. Em editar você escolhe a unidade, o perfil e quais termos a pessoa pode gerar.</p>
+    <div class="filtros"><input id="uBusca" placeholder="Buscar por nome ou usuário" aria-label="Buscar usuário"></div>
+    <div id="uTabela"><p class="vazio">Carregando…</p></div></section>`;
+  const el = $("#uTabela");
+  const desenhar = erro => {
+    if (!el.isConnected) return;
+    if (erro) return el.innerHTML = `<p class="vazio erro">${esc(erro)}</p>`;
+    const q = $("#uBusca").value.trim().toLowerCase(), l = listaUsuarios.filter(u => buscaUsuario(u, q));
+    el.innerHTML = !l.length ? '<p class="vazio">Nenhum usuário.</p>' : `<div class="tbw"><table class="tb"><thead><tr><th>Usuário</th><th>Unidade</th><th>Perfil</th><th>Termos</th><th>Status</th><th>Ações</th></tr></thead><tbody>${l.map(u => {
+      const eu = u.uid === usuarioFb.uid, trava = eu ? ' disabled title="Você não pode alterar nem apagar o próprio usuário. Peça a outro administrador."' : "";
+      return `<tr data-uid="${esc(u.uid)}"><td><b>${esc(u.nome)}</b><small class="bloco">${esc(u.usuario)}${eu ? " · você" : ""}</small></td><td>${esc(nomeUn(u.unidade))}</td>
+        <td>${tagPerfil(u.perfil)}</td><td><small>${esc(termosDoUsuario(u))}</small></td><td>${tagAtivo(u)}</td>
+        <td><div class="stc"><button type="button" class="ic" data-act="editar" aria-label="Editar ${esc(u.usuario)}"${trava || ' title="Editar usuário"'}>${ICON.lapis}</button>
+          <button type="button" class="ic perigo" data-act="apagar" aria-label="Apagar ${esc(u.usuario)}"${trava || ' title="Apagar usuário"'}>${ICON.lixo}</button></div></td></tr>`; }).join("")}</tbody></table></div>`;
+  };
+  ouvirUsuarios(desenhar);
+  $("#uBusca").oninput = () => desenhar("");
+  $("#uNovo").onclick = () => formUsuario(null);
+  el.onclick = e => {
+    const b = e.target.closest("[data-act]"); if (!b || b.disabled) return;
+    const u = listaUsuarios.find(x => x.uid === b.closest("tr").dataset.uid); if (!u) return;
+    if (b.dataset.act === "editar") formUsuario(u); else apagarUsuario(u);
+  };
+}
+const DESC_PERFIL = {
+  ADMIN: "Acesso total. Com Todas as unidades, também cuida de usuários, termos e configurações.",
+  SUPERVISORA: "Acompanha a unidade: atendimento, rastreio, Dashboard e relatórios, conforme as permissões.",
+  ATENDENTE: "Gera e acompanha os links no balcão, conforme as permissões."
+};
+function dicaPerfil(p){
+  if (p === "ADMIN") return DESC_PERFIL.ADMIN;
+  const l = PERMISSOES.flatMap(g => g.itens).filter(([k]) => permPerfil(p, k)).map(x => x[1].toLowerCase());
+  return l.length ? "Pode: " + l.join(", ") + ". Ajuste em Permissões." : "Sem nenhuma permissão. Ajuste em Permissões.";
+}
+/* Mesma janela para cadastrar e para editar. Termos: sem a lista, pode gerar todos (inclusive os novos). */
+function formUsuario(u){
+  const novo = !u;
+  const j = abrirJanela({titulo: novo ? "Novo usuário" : "Editar usuário", sub: novo ? "Cadastre quem vai acessar o painel." : `${u.nome} · usuário: ${u.usuario}`, classe: "jan-m", fixa: true});
+  const un = novo ? "TODAS" : u.unidade, faltaUn = un !== "TODAS" && !UNIDADES.some(x => x[0] === un);
+  const optsUn = `<option value="TODAS">Todas as unidades</option>` + UNIDADES.map(x => `<option value="${esc(x[0])}">${esc(x[0])} – ${esc(x[1])}</option>`).join("") + (faltaUn ? `<option value="${esc(un)}">${esc(un)} (unidade apagada)</option>` : "");
+  const modelos = todosModelos().filter(m => !m.removido);
+  j.corpo.innerHTML = `<div class="jan-form">${secaoJanela(ICON.user, "Dados de acesso", `
+      <label>Nome <input id="fuNome" maxlength="80" autocomplete="off" placeholder="Ex.: Maria – Recepção Salesianos"></label>
+      <label>Usuário <input id="fuUsr" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Ex.: maria.salesianos" ${novo ? "" : "disabled"}></label>
+      <small class="hint campo-dica">${novo ? "Letras minúsculas, números, ponto, traço ou _ (3 a 30)." : "O usuário de login não muda. Para trocar, apague e cadastre de novo."}</small>
+      ${novo ? `<label>Senha inicial <input id="fuSenha" type="password" autocomplete="new-password" placeholder="8+ caracteres, com número e símbolo"></label>` : ""}
+      <div class="grid2"><label>Unidade <select id="fuUn">${optsUn}</select></label>
+        <label>Perfil <select id="fuPerf">${Object.entries(NOME_PERFIL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label></div>
+      <p class="hint" id="fuPerfDica"></p>
+      ${linhaChave("Usuário ativo", "Desativado, não consegue entrar no painel.", interruptor('id="fuAtivo"', novo || u.ativo === true, "Usuário ativo"))}`)}
+    ${secaoJanela(ICON.file, "Termos que pode gerar", `
+      ${linhaChave("Todos os termos", "Inclui os termos que forem cadastrados depois.", interruptor('id="fuTodos"', novo || !u.termos, "Todos os termos"))}
+      <ul class="fu-termos" id="fuTermos">${modelos.map(m => `<li><label class="chk"><input type="checkbox" value="${esc(familiaDe(m))}" ${!novo && u.termos && u.termos[familiaDe(m)] ? "checked" : ""}><span>${esc(m.nome)}${m.ativo ? "" : " <small>(inativo)</small>"}</span></label></li>`).join("") || '<li class="vazio">Nenhum termo cadastrado.</li>'}</ul>`)}
+    <div class="err" id="fuErr" role="alert"></div>
+    <div class="jan-acoes"><button type="button" class="sec" data-volta>Cancelar</button><button type="button" id="fuOk">${novo ? "Cadastrar usuário" : "Salvar alterações"}</button></div></div>`;
+  $("#fuNome").value = novo ? "" : u.nome; $("#fuUsr").value = novo ? "" : u.usuario;
+  $("#fuUn").value = un; $("#fuPerf").value = novo ? "ATENDENTE" : u.perfil;
+  const dica = () => { $("#fuPerfDica").textContent = dicaPerfil($("#fuPerf").value); }, todos = () => { $("#fuTermos").hidden = $("#fuTodos").checked; };
+  dica(); todos();
+  $("#fuPerf").onchange = dica; $("#fuTodos").onchange = todos;
+  $("#fuUsr").oninput = e => { e.target.value = normUsuario(e.target.value).replace(/\s/g, ""); };
+  $("[data-volta]", j.corpo).onclick = j.fechar;
+  $("#fuNome").focus();
+  $("#fuOk").onclick = async () => {
+    const err = m => { $("#fuErr").textContent = m; }, b = $("#fuOk"), rotulo = b.textContent;
+    const nome = $("#fuNome").value.trim().slice(0, 80), unidade = $("#fuUn").value, perf = $("#fuPerf").value, ativo = $("#fuAtivo").checked;
+    if (!nome) return err("Informe o nome.");
+    let termos = null;
+    if (!$("#fuTodos").checked){
+      const l = [...j.corpo.querySelectorAll("#fuTermos input:checked")].map(x => x.value);
+      if (!l.length) return err("Escolha pelo menos um termo ou ligue “Todos os termos”.");
+      termos = Object.fromEntries(l.map(k => [k, true]));
+    }
+    const resumo = `${unidade} · ${perf} · ${ativo ? "ativo" : "inativo"} · termos: ${termos ? Object.keys(termos).join(", ") : "todos"}`;
+    if (novo){
+      const usuario = normUsuario($("#fuUsr").value), senha = $("#fuSenha").value;
+      if (!usuarioValido(usuario)) return err("Usuário inválido. Use 3 a 30 letras minúsculas, números, ponto, traço ou _.");
+      if (!senhaForte(senha)) return err(REGRA_SENHA);
+      err(""); b.disabled = true; b.textContent = "Cadastrando…";
+      try {
+        if ((await db.ref(chaveLogin(usuario)).once("value")).exists()) throw {code: "auth/email-already-in-use"};
+        const versao = proximaVersao(usuario), uid = await criarContaAuth(usuario, versao, senha), email = emailInterno(usuario, versao);
+        const reg = {nome, usuario, email, unidade, perfil: perf, ativo, versao}; if (termos) reg.termos = termos;
+        await db.ref().update({["usuarios/" + uid]: reg, [chaveLogin(usuario)]: {email, uid}});
+        auditar("USUARIO_SALVO", {}, `novo: ${usuario} · ${resumo}`);
+        toast("Usuário " + usuario + " cadastrado"); j.fechar();
+      } catch(e){ err(/email-already-in-use/.test(e && e.code || "") ? "Já existe um usuário com esse nome. Escolha outro." : erroAuth(e)); b.disabled = false; b.textContent = rotulo; }
+      return;
+    }
+    err(""); b.disabled = true; b.textContent = "Salvando…";
     try {
-      const r = await carregarModelo(id); if (!r) throw new Error("arquivo não encontrado");
-      const el = $("#cfgPrevia"); if (!el) return;
-      el.innerHTML = `<section class="card pv"><div class="ph"><h2>${esc(nomeModelo(id))}</h2></div><iframe title="Prévia do termo em PDF"></iframe></section>`;
-      $("iframe", el).src = urlModelo(id, r.bytes) + "#toolbar=0&navpanes=0&view=FitH";
-      el.scrollIntoView({behavior: "smooth"});
-    } catch(err){ toast("Não foi possível abrir o termo: " + msgErro(err), true); }
-    b.disabled = false;
+      await db.ref("usuarios/" + u.uid).update({nome, unidade, perfil: perf, ativo, termos});
+      auditar("USUARIO_SALVO", {}, `${u.usuario} · ${resumo}`);
+      toast("Usuário " + u.usuario + " atualizado"); j.fechar();
+    } catch(e){ err("Não foi possível salvar: " + msgErro(e)); b.disabled = false; b.textContent = rotulo; }
+  };
+}
+/* Apagar: a conta perde o acesso e sai da lista; o registro fica (o histórico aponta para ele)
+   e o nome de usuário fica livre para um cadastro novo. */
+function apagarUsuario(u){
+  confirmar({titulo: "Apagar usuário", sub: `${u.nome} · usuário: ${u.usuario}`, botao: "Apagar usuário",
+    texto: "A pessoa perde o acesso ao painel na hora e sai da lista. O que ela fez continua no histórico, e o nome de usuário fica livre para um novo cadastro.",
+    acao: async () => {
+      await db.ref().update({["usuarios/" + u.uid + "/ativo"]: false, ["usuarios/" + u.uid + "/apagado"]: true, [chaveLogin(u.usuario)]: null});
+      auditar("USUARIO_SALVO", {}, "apagado: " + u.usuario); toast("Usuário " + u.usuario + " apagado"); return true;
+    }});
+}
+
+/* Permissões por perfil: o administrador tem todas; supervisora e atendente são ligadas aqui */
+const SO_ADMIN = [
+  ["Gerenciar usuários e permissões", "Cadastrar, editar e apagar usuários e mudar estas permissões."],
+  ["Configurar Gerais", "Número do pedido e unidades."],
+  ["Cadastrar e editar termos", "Termos novos, versões novas e apagar."],
+  ["Ver o histórico de eventos", "Quem entrou, gerou, cancelou e alterou configurações."]
+];
+function cfgPermissoes(){
+  const perfis = Object.keys(NOME_PERFIL);
+  $("#cfgCorpo").innerHTML = `<div class="perfis">${perfis.map(p => `<div class="perfil-c"><span class="u-av ${p.toLowerCase()}" aria-hidden="true">${ICON.user}</span>
+      <div><b>${NOME_PERFIL[p]}</b><small>${DESC_PERFIL[p]}</small><span class="perfil-n" data-n="${p}"></span></div></div>`).join("")}</div>
+    <section class="card"><h2>Permissões por perfil</h2>
+      <p class="hint">Ligue ou desligue o que cada perfil pode fazer. Vale na hora para todos os usuários do perfil. O administrador tem todas as permissões.</p>
+      <div class="tbw"><table class="tb perm" id="cfgPerm"><thead><tr><th>Permissão</th>${perfis.map(p => `<th>${NOME_PERFIL[p]}</th>`).join("")}</tr></thead><tbody></tbody></table></div>
+      <p class="hint perm-leg"><span class="cad">${ICON.cadeado}</span> Conferida também pelo banco de dados: vale mesmo fora do painel. As outras mudam o que aparece na tela.</p></section>`;
+  desenharPermissoes();
+  $("#cfgPerm").onchange = async e => {
+    const inp = e.target.closest("[data-perfil]"); if (!inp) return;
+    const p = inp.dataset.perfil, k = inp.closest("[data-k]").dataset.k, v = inp.checked, rot = PERMISSOES.flatMap(g => g.itens).find(x => x[0] === k)[1];
+    if (!await salvarConfig(() => db.ref("config/permissoes/" + p + "/" + k).set(v), `${NOME_PERFIL[p]}: ${v ? "liberado" : "bloqueado"} · ${rot}`, `permissão ${p}.${k} = ${v}`)) inp.checked = !v;
+  };
+  ouvirUsuarios(() => perfis.forEach(p => {
+    const el = $(`[data-n="${p}"]`); if (!el) return;
+    const n = listaUsuarios.filter(u => u.perfil === p).length; el.textContent = `${n} usuário${n === 1 ? "" : "s"}`;
+  }));
+}
+function desenharPermissoes(){
+  const tb = $("#cfgPerm tbody"); if (!tb) return;
+  if (tb.dataset.feito){   // já desenhada: só acerta as chaves (não tira o foco de quem está usando o teclado)
+    tb.querySelectorAll("[data-perfil]").forEach(i => { i.checked = permPerfil(i.dataset.perfil, i.closest("[data-k]").dataset.k); });
+    return;
+  }
+  tb.dataset.feito = "1";
+  const cad = '<span class="cad" title="Conferida também pelo banco de dados">' + ICON.cadeado + "</span>";
+  tb.innerHTML = PERMISSOES.map(g => `<tr class="grupo"><th colspan="4">${g.grupo}</th></tr>` + g.itens.map(([k, rot, desc, banco]) => `<tr data-k="${k}">
+      <td><b>${rot}</b>${banco ? cad : ""}<small class="bloco">${desc}</small></td>
+      <td>${interruptor("", true, "Administrador: " + rot, true)}</td>
+      ${["SUPERVISORA", "ATENDENTE"].map(p => `<td>${interruptor(`data-perfil="${p}"`, permPerfil(p, k), NOME_PERFIL[p] + ": " + rot)}</td>`).join("")}</tr>`).join("")).join("")
+    + `<tr class="grupo"><th colspan="4">Administração · só administrador de Todas as unidades</th></tr>` + SO_ADMIN.map(([rot, desc]) => `<tr>
+      <td><b>${rot}</b>${cad}<small class="bloco">${desc}</small></td><td>${interruptor("", true, "Administrador: " + rot, true)}</td>
+      <td>${interruptor("", false, "Supervisora: " + rot, true)}</td><td>${interruptor("", false, "Atendente: " + rot, true)}</td></tr>`).join("");
+}
+
+/* ---------- Termos ----------
+   O PDF assinado é refeito a partir do termo usado na assinatura. Por isso editar cria uma
+   versão nova (com outro código) e apagar só esconde: o PDF antigo continua guardado, e os
+   termos já assinados com ele continuam baixando iguais ao que o paciente assinou. */
+const infoModelo = m => `${(m.versao || 1) > 1 ? "versão " + m.versao + " · " : ""}${m.paginas} página${m.paginas > 1 ? "s" : ""} · assinatura ${m.paginaAssinatura ? "na página " + m.paginaAssinatura : "em página própria"}`;
+const situacaoModelo = m => m.removido ? (m.removido.tipo === "SUBSTITUIDO" ? ["Versão antiga", "exp"] : ["Apagado", "can"]) : m.ativo ? ["Ativo", "ok"] : ["Inativo", "exp"];
+const eventoTermo = (id, tipo, detalhe = "") => ({["historicoTermos/" + id + "/" + db.ref("historicoTermos").push().key]: {em: TS(), tipo, por: String(perfil.nome).slice(0, 80), detalhe: String(detalhe).slice(0, 200)}});
+function cfgTermos(){
+  $("#cfgCorpo").innerHTML = `<section class="card"><div class="lh"><h2>Termos cadastrados</h2>
+      <label class="tg-rot">${interruptor('id="tAntigos"', false, "Mostrar versões antigas e apagados")}<span>Mostrar versões antigas e apagados</span></label></div>
+    <p class="hint">Só os ativos aparecem no Atendimento. Editar cria uma versão nova do termo: a anterior sai da lista, mas fica guardada para os termos já assinados com ela.</p>
+    <div id="cfgTermos"></div></section>`;
+  desenharTermos();
+  $("#tAntigos").onchange = desenharTermos;
+  $("#cfgTermos").onchange = async e => {   // ativar e desativar
+    const inp = e.target.closest("[data-ativo]"); if (!inp) return;
+    const id = inp.closest("[data-id]").dataset.id, v = inp.checked;
+    const ups = Object.assign({[MODELOS[id] ? "config/geral/termoPadraoAtivo" : "modelos/" + id + "/ativo"]: v}, eventoTermo(id, v ? "ATIVADO" : "DESATIVADO"));
+    if (!await salvarConfig(() => db.ref().update(ups), v ? "Termo ativado" : "Termo desativado", `${nomeModelo(id)} · ativo = ${v}`, "TERMO_SALVO") && $("#cfgTermos")) desenharTermos();
+  };
+  $("#cfgTermos").onclick = e => {
+    const b = e.target.closest("[data-act]"); if (!b) return;
+    const m = todosModelos().find(x => x.id === b.closest("[data-id]").dataset.id); if (!m) return;
+    ({ver: verTermo, editar: editarTermo, rastro: rastroTermo, apagar: apagarTermo})[b.dataset.act](m);
   };
 }
 function desenharTermos(){
-  $("#cfgTermos").innerHTML = `<div class="tbw"><table class="tb cfg-tb"><thead><tr><th>Termo</th><th>Páginas</th><th>Assinatura</th><th>Cadastrado em</th><th>Ativo</th><th></th></tr></thead><tbody>${todosModelos().map(m =>
-    `<tr data-id="${esc(m.id)}"><td><b>${esc(m.nome)}</b></td><td>${num(m.paginas)}</td><td>${m.paginaAssinatura ? "página " + num(m.paginaAssinatura) : "página de assinatura"}</td>
-     <td>${m.padrao ? "termo do sistema" : esc(fmt(m.criadoEm))}</td><td><input type="checkbox" ${m.ativo ? "checked" : ""} aria-label="Termo ativo: ${esc(m.nome)}"></td>
-     <td><button class="linkbtn2" data-act="ver">Ver PDF</button></td></tr>`).join("")}</tbody></table></div>`;
+  const el = $("#cfgTermos"); if (!el) return;
+  const antigos = $("#tAntigos").checked;
+  const l = todosModelos().filter(m => antigos || !m.removido)
+    .sort((a, b) => !!a.removido - !!b.removido || !!b.padrao - !!a.padrao || (b.criadoEm || 0) - (a.criadoEm || 0));
+  el.innerHTML = !l.length ? '<p class="vazio">Nenhum termo cadastrado. Cadastre um em Novo termo.</p>' : `<div class="tbw"><table class="tb cfg-tb lista-termos"><thead><tr><th>Termo</th><th>Cadastrado</th><th>Ativo</th><th>Ações</th></tr></thead><tbody>${l.map(m => {
+    const fora = !!m.removido, [sit, cls] = situacaoModelo(m), nome = esc(m.nome);
+    return `<tr data-id="${esc(m.id)}" class="${fora ? "fora" : ""}">
+      <td><b>${nome}</b><small class="bloco">${esc(infoModelo(m))}</small></td>
+      <td>${m.padrao ? "Termo do sistema" : esc(fmt(m.criadoEm))}${m.criadoPor ? `<small class="bloco">por ${esc(m.criadoPor)}</small>` : ""}</td>
+      <td>${fora ? `<span class="st ${cls}">${sit}</span>` : interruptor("data-ativo", m.ativo, "Termo ativo: " + m.nome)}</td>
+      <td><div class="stc">
+        <button type="button" class="ic" data-act="ver" title="Ver o PDF" aria-label="Ver o PDF de ${nome}">${ICON.olho}</button>
+        ${fora ? "" : `<button type="button" class="ic" data-act="editar" title="Editar: nome, PDF ou lugar da assinatura" aria-label="Editar ${nome}">${ICON.lapis}</button>`}
+        <button type="button" class="ic" data-act="rastro" title="Rastreabilidade: versões e alterações" aria-label="Rastreabilidade de ${nome}">${ICON.hist}</button>
+        ${fora ? "" : `<button type="button" class="ic perigo" data-act="apagar" title="Apagar" aria-label="Apagar ${nome}">${ICON.lixo}</button>`}
+      </div></td></tr>`; }).join("")}</tbody></table></div>`;
+}
+/* Olho: o PDF do termo numa janela */
+async function verTermo(m){
+  const j = abrirJanela({titulo: m.nome, sub: infoModelo(m), classe: "jan-pdf"});
+  j.corpo.innerHTML = '<div class="cfg-previa"><p class="vazio">Carregando…</p></div>';
+  const el = $(".cfg-previa", j.corpo);
+  try {
+    const r = await carregarModelo(m.id); if (!r) throw new Error("arquivo não encontrado");
+    if (!el.isConnected) return;
+    j.topo.innerHTML = `<a class="btn sec jan-link" href="${urlModelo(m.id, r.bytes)}" target="_blank" rel="noopener">${ICON.open} Abrir em nova aba</a>`;
+    await desenharPdf(r.bytes, el, () => el.isConnected);
+  } catch(e){ registrarErro("ver termo", e); if (el.isConnected) el.innerHTML = `<p class="vazio erro">Não foi possível abrir o termo: ${esc(msgErro(e))}</p>`; }
+}
+function apagarTermo(m){
+  confirmar({titulo: "Apagar termo", sub: m.nome, botao: "Apagar termo",
+    texto: "O termo sai da lista e do Atendimento. O PDF fica guardado: os termos já assinados com ele continuam podendo ser baixados.",
+    aviso: "Links deste termo que ainda estão pendentes continuam valendo até vencer. Para impedir a assinatura, cancele-os pelo olho no histórico.",
+    acao: () => {
+      const rem = {em: TS(), tipo: "APAGADO"}, ups = eventoTermo(m.id, "APAGADO");
+      if (m.padrao){ ups["config/geral/termoPadraoAtivo"] = false; ups["config/geral/termoPadraoRemovido"] = rem; }
+      else { ups["modelos/" + m.id + "/ativo"] = false; ups["modelos/" + m.id + "/removido"] = rem; }
+      return salvarConfig(() => db.ref().update(ups), "Termo apagado", "apagado: " + m.nome, "TERMO_SALVO");
+    }});
+}
+/* Rastreabilidade: todas as versões do termo e o que foi feito com cada uma */
+const ROT_HIST_TERMO = {CRIADO: ["Termo cadastrado", "ok"], VERSAO: ["Versão nova cadastrada", "ok"], SUBSTITUIDO: ["Trocado por uma versão nova", ""], ATIVADO: ["Termo ativado", "ok"],
+  DESATIVADO: ["Termo desativado", ""], APAGADO: ["Termo apagado", "erro"], SISTEMA: ["Termo do sistema", "ok"]};
+async function rastroTermo(m){
+  const fam = familiaDe(m), versoes = todosModelos().filter(x => familiaDe(x) === fam).sort((a, b) => (a.versao || 1) - (b.versao || 1) || (a.criadoEm || 0) - (b.criadoEm || 0));
+  const atual = versoes.filter(x => !x.removido).pop() || versoes[versoes.length - 1], [sit, cls] = situacaoModelo(atual);
+  const j = abrirJanela({titulo: "Rastreabilidade do termo", sub: atual.nome, topo: `<span class="st ${cls}">${sit}</span>`, classe: "rastreio"});
+  j.corpo.innerHTML = '<p class="vazio">Carregando…</p>';
+  let ev;
+  try { ev = [].concat(...await Promise.all(versoes.map(v => db.ref("historicoTermos/" + v.id).once("value").then(s => Object.values(s.val() || {}).map(x => Object.assign({v: v.versao || 1}, x)))))); }
+  catch(e){ if (j.d.isConnected) j.corpo.innerHTML = `<p class="vazio erro">${esc(msgErro(e))}</p>`; return; }
+  if (!j.d.isConnected) return;
+  versoes.forEach(v => {   // termos cadastrados antes do histórico existir
+    if (!ev.some(x => x.v === (v.versao || 1) && /^(CRIADO|VERSAO)$/.test(x.tipo)))
+      ev.push({v: v.versao || 1, em: v.criadoEm || 0, tipo: v.padrao ? "SISTEMA" : "CRIADO", por: v.criadoPor || "", detalhe: v.padrao ? "já vem instalado no sistema" : ""});
+  });
+  ev.sort((a, b) => (a.em || 0) - (b.em || 0));
+  j.corpo.innerHTML = secaoJanela(ICON.file, "Versões", `<div class="tbw"><table class="tb rs-tb"><thead><tr><th>Versão</th><th>Nome</th><th>Cadastrada</th><th>Situação</th><th></th></tr></thead><tbody>${versoes.map(v => { const [s, c] = situacaoModelo(v); return `<tr data-id="${esc(v.id)}">
+      <td><b>v${v.versao || 1}</b></td><td>${esc(v.nome)}<small class="bloco">${esc(infoModelo(v).replace(/^versão \d+ · /, ""))}</small></td>
+      <td class="nw">${v.padrao ? "Termo do sistema" : esc(fmt(v.criadoEm))}${v.criadoPor ? `<small class="bloco">por ${esc(v.criadoPor)}</small>` : ""}</td>
+      <td><span class="st ${c}">${s}</span></td><td><button type="button" class="ic" data-ver title="Ver o PDF desta versão" aria-label="Ver o PDF da versão ${v.versao || 1}">${ICON.olho}</button></td></tr>`; }).join("")}</tbody></table></div>`,
+      `<small>${versoes.length} ${versoes.length === 1 ? "versão" : "versões"}</small>`)
+    + secaoJanela(ICON.hist, "Histórico", `<ol class="rastro">${ev.map(x => { const [rot, c] = ROT_HIST_TERMO[x.tipo] || [x.tipo, ""];
+        return `<li class="${c}"><time>${x.em ? esc(fmtS(x.em)) : "Desde a instalação"}</time><b>${versoes.length > 1 ? `Versão ${x.v} · ` : ""}${esc(rot)}</b><small>${esc([x.por ? "por " + x.por : "", x.detalhe].filter(Boolean).join(" · "))}</small></li>`; }).join("")}</ol>`,
+      `<small>${ev.length} registro${ev.length === 1 ? "" : "s"}</small>`)
+    + '<p class="hint rs-nota">Cada versão fica guardada: os termos assinados com ela continuam baixando iguais ao que o paciente assinou.</p>';
+  j.corpo.onclick = e => { const b = e.target.closest("[data-ver]"); if (b){ const v = versoes.find(x => x.id === b.closest("tr").dataset.id); if (v) verTermo(v); } };
 }
 
 const PDF_MAX_MB = 3, ASS_LARG = 275, ASS_ALT = 125;   // espaço da assinatura no papel, em pontos
-function cfgNovoTermo(){
-  const registro = "Uma página só para a assinatura é criada depois da última página do termo.";
-  const opRegistro = '<option value="0">Numa página de assinatura, criada no final</option>';
-  $("#cfgCorpo").innerHTML = `<div class="cols">
-    <section class="card"><h2>Novo termo</h2>
+const REGISTRO_TERMO = "Uma página só para a assinatura é criada depois da última página do termo.";
+const OP_REGISTRO = '<option value="0">Numa página de assinatura, criada no final</option>';
+const camposTermo = (botao, editar) => `
       <label>Nome do termo <input id="tNome" maxlength="120" placeholder="Ex.: Consentimento para coleta domiciliar"></label>
-      <label>Arquivo PDF (até ${PDF_MAX_MB} MB) <input id="tArq" type="file" accept="application/pdf,.pdf"></label>
-      <label>Onde fica a assinatura <select id="tPag" disabled>${opRegistro}</select></label>
-      <p class="hint" id="tDica">${registro}</p>
+      <label>${editar ? `Trocar o arquivo PDF (opcional, até ${PDF_MAX_MB} MB)` : `Arquivo PDF (até ${PDF_MAX_MB} MB)`} <input id="tArq" type="file" accept="application/pdf,.pdf"></label>
+      <label>Onde fica a assinatura <select id="tPag" disabled>${OP_REGISTRO}</select></label>
+      <p class="hint" id="tDica">${REGISTRO_TERMO}</p>
       <div class="err" id="tErr" role="alert"></div>
-      <button id="tOk" class="full">Cadastrar termo</button></section>
+      <button id="tOk" class="full">${botao}</button>`;
+function cfgNovoTermo(){
+  $("#cfgCorpo").innerHTML = `<div class="cols">
+    <section class="card"><h2>Novo termo</h2>${camposTermo("Cadastrar termo")}</section>
     <section class="card pv"><div class="ph"><h2>Prévia</h2><small id="tInfo"></small></div><div id="tPrevia" class="cfg-previa"><p class="vazio">Escolha um arquivo PDF.</p></div></section></div>`;
-  const el = $("#tPrevia"), naTela = () => $("#tPrevia") === el;
-  let bytes = null, doc = null, pos = null, vez = 0;
-  const err = m => { if (naTela()) $("#tErr").textContent = m; };
+  formTermo($("#cfgCorpo"), null, null);
+}
+/* Editar: a mesma tela do Novo termo, numa janela, já com o PDF atual na prévia */
+function editarTermo(m){
+  const j = abrirJanela({titulo: "Editar termo", sub: m.nome + ((m.versao || 1) > 1 ? " · versão " + m.versao : ""), classe: "jan-termo", fixa: true});
+  j.corpo.innerHTML = `<div class="jan-2col">
+    <div class="jan-sec"><div class="jan-sec-c">${camposTermo("Salvar versão " + ((m.versao || 1) + 1), true)}
+      <p class="hint jan-nota">A versão atual sai da lista, mas fica guardada: os termos já assinados com ela continuam podendo ser baixados.</p></div></div>
+    <div class="card pv"><div class="ph"><h2>Prévia</h2><small id="tInfo"></small></div><div id="tPrevia" class="cfg-previa"><p class="vazio">Carregando o PDF atual…</p></div></div></div>`;
+  formTermo(j.corpo, m, j);
+}
+/* Formulário do termo (novo ou versão nova). base: termo que está sendo editado. */
+function formTermo(raiz, base, janela){
+  const q = s => $(s, raiz), el = q("#tPrevia"), naTela = () => el.isConnected;
+  let bytes = null, doc = null, pos = null, vez = 0, trocou = false;
+  const err = m => { if (naTela()) q("#tErr").textContent = m; };
+  /* sem arquivo novo e na mesma página: o lugar da assinatura continua o da versão atual */
+  const manterLugar = () => !!base && !trocou && !pos && !!base.quadro && base.paginaAssinatura > 0 && Number(q("#tPag").value) === base.paginaAssinatura;
+  const opcoes = n => {
+    q("#tPag").innerHTML = OP_REGISTRO + Array.from({length: n}, (_, i) => `<option value="${i + 1}">Na página ${i + 1}</option>`).join("");
+    q("#tPag").disabled = false; q("#tInfo").textContent = `PDF · ${n} página${n > 1 ? "s" : ""}`;
+  };
 
   const mostrar = async () => {
-    const minha = ++vez, vale = () => minha === vez && naTela(), n = Number($("#tPag").value); pos = null; err("");
-    $("#tDica").textContent = n ? "Clique na página, no lugar onde a assinatura deve ficar. A caixa mostra o espaço usado pela assinatura e pelos dados." : registro;
+    const minha = ++vez, vale = () => minha === vez && naTela(), n = Number(q("#tPag").value); pos = null; err("");
+    q("#tDica").textContent = n ? "Clique na página, no lugar onde a assinatura deve ficar. A caixa mostra o espaço usado pela assinatura e pelos dados." : REGISTRO_TERMO;
     try {
       if (!n) return await desenharPdf(bytes, el, vale);
       const {cv, pg} = await desenharPagina(doc, n, Math.max(280, el.clientWidth));
       if (!vale()) return;
       const [vx0, vy0, vx1, vy1] = pg.view, pw = vx1 - vx0, ph = vy1 - vy0;
       if (pg.rotate || pw < ASS_LARG || ph < ASS_ALT){
-        $("#tPag").value = "0"; mostrar();
+        q("#tPag").value = "0"; mostrar();
         return err("Essa página está girada ou é pequena demais para receber a assinatura. Use a página de assinatura.");
       }
       const folha = document.createElement("div"), caixa = document.createElement("div");
       folha.className = "cfg-folha"; caixa.className = "cfg-caixa"; caixa.textContent = "Assinatura do paciente"; caixa.hidden = true;
       folha.append(cv, caixa); el.innerHTML = ""; el.append(folha);
+      const poeCaixa = (x, y, w, h) => { caixa.hidden = false; caixa.style.cssText = `left:${x / pw * 100}%;top:${y / ph * 100}%;width:${w / pw * 100}%;height:${h / ph * 100}%`; };
+      if (manterLugar()){
+        const qd = base.quadro;
+        poeCaixa(qd.x0 - vx0, Math.max(0, qd.top - 6), qd.x1 - qd.x0, qd.bottom - qd.top + 6);
+        q("#tDica").textContent = "A caixa mostra o lugar atual da assinatura. Para mudar, clique em outro ponto da página.";
+      }
       folha.onclick = e => {
         const r = cv.getBoundingClientRect(), entre = (v, max) => Math.min(max, Math.max(0, v));
         const x = entre((e.clientX - r.left) / r.width * pw - ASS_LARG / 2, pw - ASS_LARG), y = entre((e.clientY - r.top) / r.height * ph - ASS_ALT / 2, ph - ASS_ALT);
         pos = {x: vx0 + x, y: vy1 - y};   // canto superior esquerdo, nas coordenadas do PDF
-        caixa.hidden = false; caixa.style.cssText = `left:${x / pw * 100}%;top:${y / ph * 100}%;width:${ASS_LARG / pw * 100}%;height:${ASS_ALT / ph * 100}%`; err("");
+        poeCaixa(x, y, ASS_LARG, ASS_ALT); err("");
       };
     } catch(e){ registrarErro("prévia", e); if (vale()) el.innerHTML = `<p class="vazio erro">Não foi possível mostrar a prévia: ${esc(msgErro(e))}</p>`; }
   };
 
-  $("#tArq").onchange = async e => {
-    const f = e.target.files[0], minha = ++vez; bytes = doc = pos = null;
-    $("#tPag").innerHTML = opRegistro; $("#tPag").disabled = true; $("#tInfo").textContent = ""; err("");
+  const carregarBase = async () => {   // editar: começa com o PDF e o lugar da versão atual
+    const minha = ++vez;
+    try {
+      const r = await carregarModelo(base.id); if (!r) throw new Error("arquivo não encontrado");
+      const d = await abrirPdfJs(r.bytes);
+      if (minha !== vez || !naTela()) return;
+      bytes = r.bytes; doc = d; opcoes(d.numPages); q("#tPag").value = String(base.paginaAssinatura || 0); mostrar();
+    } catch(e){ registrarErro("termo atual", e); if (minha === vez) err("Não foi possível abrir o PDF atual. Escolha o arquivo de novo."); }
+  };
+  if (base){ q("#tNome").value = base.nome; carregarBase(); }
+
+  q("#tArq").onchange = async e => {
+    const f = e.target.files[0], minha = ++vez; bytes = doc = pos = null; trocou = false;
+    q("#tPag").innerHTML = OP_REGISTRO; q("#tPag").disabled = true; q("#tInfo").textContent = ""; err("");
     el.innerHTML = '<p class="vazio">Escolha um arquivo PDF.</p>';
-    if (!f) return;
+    if (!f) return base ? carregarBase() : undefined;
     if (f.size > PDF_MAX_MB * 1048576) return err(`O arquivo tem mais de ${PDF_MAX_MB} MB. Reduza o PDF e tente de novo.`);
     const b = new Uint8Array(await f.arrayBuffer());
     if (String.fromCharCode(...b.subarray(0, 5)) !== "%PDF-") return err("Este arquivo não é um PDF.");
@@ -932,27 +1428,39 @@ function cfgNovoTermo(){
     try { await PDFLib.PDFDocument.load(b); d = await abrirPdfJs(b); }
     catch(x){ registrarErro("leitura do PDF", x); return err("Não foi possível ler este PDF. Verifique se ele não tem senha e se há internet."); }
     if (minha !== vez || !naTela()) return;
-    bytes = b; doc = d;
-    if (!$("#tNome").value) $("#tNome").value = f.name.replace(/\.pdf$/i, "").slice(0, 120);
-    $("#tPag").innerHTML = opRegistro + Array.from({length: d.numPages}, (_, i) => `<option value="${i + 1}">Na página ${i + 1}</option>`).join("");
-    $("#tPag").disabled = false; $("#tInfo").textContent = `PDF · ${d.numPages} página${d.numPages > 1 ? "s" : ""}`;
+    bytes = b; doc = d; trocou = !!base;
+    if (!q("#tNome").value) q("#tNome").value = f.name.replace(/\.pdf$/i, "").slice(0, 120);
+    opcoes(d.numPages);
     mostrar();
   };
-  $("#tPag").onchange = mostrar;
-  $("#tOk").onclick = async () => {
-    const nome = $("#tNome").value.trim(), pag = Number($("#tPag").value), b = $("#tOk"), arq = bytes, lugar = pos;
+  q("#tPag").onchange = mostrar;
+  q("#tOk").onclick = async () => {
+    const nome = q("#tNome").value.trim(), pag = Number(q("#tPag").value), b = q("#tOk"), arq = bytes, lugar = pos, manter = manterLugar(), rotulo = b.textContent;
     if (!nome) return err("Informe o nome do termo.");
-    if (!arq) return err("Escolha o arquivo PDF.");
-    if (pag && !lugar) return err("Clique na página para marcar o lugar da assinatura.");
+    if (!arq) return err(base ? "Aguarde o PDF carregar ou escolha o arquivo." : "Escolha o arquivo PDF.");
+    if (pag && !lugar && !manter) return err("Clique na página para marcar o lugar da assinatura.");
+    if (base && !trocou && !lugar && nome === base.nome && pag === (base.paginaAssinatura || 0)) return err("Nada mudou. Troque o nome, o arquivo ou o lugar da assinatura.");
     err(""); b.disabled = true; b.textContent = "Enviando…";
-    const id = aleatorioHex(8), m = {nome, titulo: nome, paginas: doc.numPages, paginaAssinatura: pag, hash: await sha256(arq), ativo: true, criadoEm: TS(), criadoPor: String(perfil.nome).slice(0, 80)};
-    if (pag){   // gerarPdfAssinado mede a partir do topo da folha e começa a desenhar 6 pt acima de "top"
+    const id = aleatorioHex(8), versao = base ? (base.versao || 1) + 1 : 1;
+    const m = {nome, titulo: nome, paginas: doc.numPages, paginaAssinatura: pag, hash: await sha256(arq), ativo: base ? base.ativo !== false : true,
+      criadoEm: TS(), criadoPor: String(perfil.nome).slice(0, 80), familia: base ? familiaDe(base) : id, versao};
+    if (base) m.substitui = base.id;
+    if (pag && lugar){   // gerarPdfAssinado mede a partir do topo da folha e começa a desenhar 6 pt acima de "top"
       const top = (await PDFLib.PDFDocument.load(arq)).getPages()[pag - 1].getHeight() - lugar.y + 6, z = v => Math.round(v * 10) / 10;
       m.quadro = {x0: z(lugar.x), top: z(top), x1: z(lugar.x + ASS_LARG), bottom: z(top + ASS_ALT - 6)};
+    } else if (pag) m.quadro = Object.assign({}, base.quadro);
+    const ups = Object.assign({["modelos/" + id]: m, ["modelosPdf/" + id]: {b64: bytesToB64(arq)}},
+      eventoTermo(id, base ? "VERSAO" : "CRIADO", base ? `no lugar da versão ${base.versao || 1}` : ""));
+    if (base){
+      const rem = {em: TS(), tipo: "SUBSTITUIDO", novo: id};
+      Object.assign(ups, eventoTermo(base.id, "SUBSTITUIDO", `trocado pela versão ${versao}`));
+      if (base.padrao){ ups["config/geral/termoPadraoAtivo"] = false; ups["config/geral/termoPadraoRemovido"] = rem; }
+      else { ups["modelos/" + base.id + "/ativo"] = false; ups["modelos/" + base.id + "/removido"] = rem; }
     }
-    const feito = await salvarConfig(() => db.ref().update({["modelos/" + id]: m, ["modelosPdf/" + id]: {b64: bytesToB64(arq)}}), "Termo cadastrado", "novo: " + nome, "TERMO_SALVO");
+    const feito = await salvarConfig(() => db.ref().update(ups), base ? `Versão ${versao} salva` : "Termo cadastrado", base ? `versão ${versao} de ${base.id}: ${nome}` : "novo: " + nome, "TERMO_SALVO");
     if (!naTela()) return;
-    if (feito) location.hash = "configuracoes/termos/cadastrados"; else { b.disabled = false; b.textContent = "Cadastrar termo"; }
+    if (feito){ if (janela) janela.fechar(); else location.hash = "configuracoes/termos/cadastrados"; }
+    else { b.disabled = false; b.textContent = rotulo; }
   };
 }
 
@@ -965,15 +1473,18 @@ function periodoMs(de, ate){
   return [a, b];
 }
 const camposPeriodo = () => `<input type="date" id="xde" value="${somaDias(hojeISO(), -29)}" aria-label="De"><input type="date" id="xate" value="${hojeISO()}" aria-label="Até">`;
+/* Cartões do topo: [status do filtro, rótulo, cor, ícone] */
+const CARTOES_DADOS = [["", "Gerados", "tot", "file"], ["ASSINADO", "Assinados", "ok", "ok"], ["PENDENTE", "Pendentes", "pend", "relogio"], ["EXPIRADO", "Expirados", "exp", "ampulheta"], ["CANCELADO", "Cancelados", "can", "x"]];
+const sufixoModelo = m => m.removido ? (m.removido.tipo === "SUBSTITUIDO" ? ` (versão ${m.versao || 1}, antiga)` : " (apagado)") : "";
 function cfgDados(){
   const fixa = perfil.unidade !== "TODAS";
   $("#cfgCorpo").innerHTML = `
     <div class="filtros">${camposPeriodo()}
       <select id="xst" aria-label="Status"><option value="">Todos os status</option>${Object.keys(ROT_STATUS).map(s => `<option value="${s}">${NOME_STATUS[s]}</option>`).join("")}</select>
       ${fixa ? "" : `<select id="xun" aria-label="Unidade"><option value="">Todas as unidades</option>${UNIDADES.map(u => `<option value="${esc(u[0])}">${esc(u[0])} – ${esc(u[1])}</option>`).join("")}</select>`}
-      <select id="xmod" aria-label="Termo"><option value="">Todos os termos</option>${todosModelos().map(m => `<option value="${esc(m.id)}">${esc(m.curto || m.nome)}</option>`).join("")}</select>
+      <select id="xmod" aria-label="Termo"><option value="">Todos os termos</option>${todosModelos().map(m => `<option value="${esc(m.id)}">${esc((m.curto || m.nome) + sufixoModelo(m))}</option>`).join("")}</select>
       <input id="xbusca" placeholder="Pedido ou ID do documento" aria-label="Buscar por pedido ou ID">
-      <button class="sec" id="xcsv">${ICON.dl} Baixar planilha (.csv)</button></div>
+      ${pode("planilha") ? `<button class="sec" id="xcsv">${ICON.dl} Baixar planilha (.csv)</button>` : ""}</div>
     <div class="cfg-nums" id="xnums"></div>
     <section class="card"><div id="xlista"><p class="vazio">Carregando…</p></div></section>`;
   const el = $("#xlista");
@@ -986,11 +1497,14 @@ function cfgDados(){
   const linha = t => {
     const p = t.publico;
     return `<tr data-token="${esc(t.token)}"><td><b>${esc(p.pedido || "Sem nº")}</b><br><small>${esc(p.id)}</small></td><td>${esc(nomeModelo(p.modelo))}</td><td>${esc(nomeUnidade(p.unidade))}</td>
-      <td>${esc(fmt(p.criadoEm))}<br><small>${esc(t.criadoPor ? t.criadoPor.nome : "")}</small></td><td>${esc(fmt(t.abertoEm))}</td><td>${statusTermo(t)}</td><td>${acoesTermo(t)}</td></tr>`;
+      <td class="nw">${esc(fmt(p.criadoEm))}<br><small>${esc(t.criadoPor ? t.criadoPor.nome : "")}</small></td><td class="nw">${esc(fmt(t.abertoEm))}</td><td>${statusTermo(t)}</td><td>${acoesTermo(t)}</td></tr>`;
   };
   const desenhar = () => {
-    const b = base(), l = filtrados(), qt = s => b.filter(t => statusReal(t.publico) === s).length;
-    $("#xnums").innerHTML = [["Gerados", b.length], ["Assinados", qt("ASSINADO")], ["Pendentes", qt("PENDENTE")], ["Expirados", qt("EXPIRADO")], ["Cancelados", qt("CANCELADO")]].map(([r, v]) => `<div><b>${num(v)}</b><span>${r}</span></div>`).join("");
+    const b = base(), l = filtrados(), qt = s => b.filter(t => statusReal(t.publico) === s).length, f = $("#xst").value;
+    $("#xnums").innerHTML = CARTOES_DADOS.map(([st, rot, cor, ic]) => { const v = st ? qt(st) : b.length;
+      return `<button type="button" class="kpi2 livre ${cor}" data-st="${st}" aria-pressed="${f === st}" title="${st ? "Mostrar só os " + rot.toLowerCase() : "Mostrar todos"}">
+        <span class="kpi2-ic" aria-hidden="true">${ICON[ic]}</span><span class="kpi2-n">${num(v)}</span><span class="kpi2-r">${rot}</span>
+        <span class="kpi2-p">${st ? (b.length ? pct(v / b.length) : "0%") + " do total" : "no período"}</span></button>`; }).join("");
     el.innerHTML = !l.length ? '<p class="vazio">Nenhum termo neste filtro.</p>'
       : `<div class="tbw"><table class="tb"><thead><tr><th>Pedido</th><th>Termo</th><th>Unidade</th><th>Gerado</th><th>Aberto</th><th>Status</th><th>Ações</th></tr></thead><tbody>${l.slice(0, LIMITE_TABELA).map(linha).join("")}</tbody></table></div>`
       + (l.length > LIMITE_TABELA ? `<p class="hint">Mostrando ${LIMITE_TABELA} de ${num(l.length)}. A planilha traz todos.</p>` : "");
@@ -1009,7 +1523,8 @@ function cfgDados(){
   $("#xde").onchange = $("#xate").onchange = carregar;
   ["#xst", "#xun", "#xmod"].forEach(s => { if ($(s)) $(s).onchange = desenhar; });
   $("#xbusca").oninput = desenhar;
-  $("#xcsv").onclick = () => baixarCsv(`Termos ${$("#xde").value} a ${$("#xate").value}.csv`,
+  $("#xnums").onclick = e => { const c = e.target.closest("[data-st]"); if (!c) return; $("#xst").value = c.dataset.st; desenhar(); };
+  if ($("#xcsv")) $("#xcsv").onclick = () => baixarCsv(`Termos ${$("#xde").value} a ${$("#xate").value}.csv`,
     ["Documento", "Pedido", "Termo", "Unidade", "Status", "Gerado em", "Gerado por", "Aberto em", "Expira em", "Assinado em", "Cancelado em", "Cancelado por"],
     filtrados().map(t => { const p = t.publico, c = t.cancelamento || {}; return [p.id, p.pedido, nomeModelo(p.modelo), nomeUnidade(p.unidade), statusReal(p), fmt(p.criadoEm), t.criadoPor ? t.criadoPor.nome : "", fmt(t.abertoEm), fmt(p.expiraEm), fmt(p.assinadoEm), fmt(c.em), c.nome || ""]; }));
   el.onclick = e => acaoTermo(e, regs, carregar);
@@ -1043,117 +1558,42 @@ function baixarCsv(nome, cab, linhas){
   baixarArquivo("\ufeff" + [cab].concat(linhas).map(l => l.map(cel).join(";")).join("\r\n"), nome, "text/csv;charset=utf-8");
 }
 
-function telaUsuarios(){
-  const optsUn = `<option value="TODAS">Todas as unidades</option>` + UNIDADES.map(x => `<option value="${x[0]}">${x[0]} – ${esc(x[1])}</option>`).join("");
-  $("#cfgCorpo").innerHTML = `
-      <section class="card">
-        <div class="lh"><h2>Usuários cadastrados</h2></div>
-        <div id="ulista"><p class="vazio">Carregando…</p></div>
-      </section>
-      <section class="card cfg-novo">
-        <h2>Novo usuário</h2>
-        <label>Nome <input id="unome" autocomplete="off" placeholder="Ex.: Maria – Recepção Salesianos"></label>
-        <label>Usuário <input id="uusr" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Ex.: maria.salesianos"></label>
-        <small class="hint" style="display:block;margin:-8px 0 12px">Letras minúsculas, números, ponto, traço ou _ (3 a 30).</small>
-        <label>Senha inicial <input id="usenha" type="password" autocomplete="new-password" placeholder="8+ caracteres, com número e símbolo"></label>
-        <div class="grid2">
-          <label>Unidade <select id="uun">${optsUn}</select></label>
-          <label>Perfil <select id="uperf"><option value="ATENDENTE">Atendente</option><option value="ADMIN">Administrador</option></select></label>
-        </div>
-        <p class="hint" style="margin-top:-4px">Atendente: só a aba Atendimento. Administrador: também o Dashboard (da unidade ou de todas). Só administrador de <b>Todas as unidades</b> gerencia usuários.</p>
-        <div class="err" id="uerr" role="alert"></div>
-        <button id="usalvar" class="full">Cadastrar usuário</button>
-      </section>
-    `;
-  $("#uun").value = "TODAS";
-  $("#uusr").oninput = e => { e.target.value = normUsuario(e.target.value).replace(/\s/g, ""); };
-  $("#usalvar").onclick = async () => {
-    const err = m => { $("#uerr").textContent = m; }, b = $("#usalvar");
-    const nome = $("#unome").value.trim(), usuario = normUsuario($("#uusr").value), senha = $("#usenha").value;
-    if (!nome) return err("Informe o nome.");
-    if (!usuarioValido(usuario)) return err("Usuário inválido. Use 3 a 30 letras minúsculas, números, ponto, traço ou _.");
-    if (!senhaForte(senha)) return err(REGRA_SENHA);
-    err(""); b.disabled = true; b.textContent = "Cadastrando…";
-    try {
-      if ((await db.ref(chaveLogin(usuario)).once("value")).exists()) throw {code: "auth/email-already-in-use"};
-      const uid = await criarContaAuth(usuario, 1, senha), email = emailInterno(usuario, 1);
-      await db.ref().update({
-        ["usuarios/" + uid]: {nome: nome.slice(0, 80), usuario, email, unidade: $("#uun").value, perfil: $("#uperf").value, ativo: true, versao: 1},
-        [chaveLogin(usuario)]: {email, uid}
-      });
-      auditar("USUARIO_SALVO", {}, `novo: ${usuario} · ${$("#uun").value} · ${$("#uperf").value}`);
-      ["#unome", "#uusr", "#usenha"].forEach(s => $(s).value = "");
-      toast("Usuário " + usuario + " cadastrado");
-    } catch(e){ err(/email-already-in-use/.test(e && e.code || "") ? "Já existe um usuário com esse nome. Escolha outro." : erroAuth(e)); }
-    b.disabled = false; b.textContent = "Cadastrar usuário";
-  };
-
-  const ref = db.ref("usuarios");
-  const cb = ref.on("value", snap => {
-    const l = []; snap.forEach(c => { const v = c.val(); if (v && !v.substituido) l.push(Object.assign({uid: c.key}, v)); });
-    l.sort((a, b) => String(a.nome).localeCompare(String(b.nome), "pt-BR"));
-    listaUsuarios = l;
-    $("#ulista").innerHTML = l.length ? `<div class="tbw"><table class="tb"><thead><tr><th>Nome</th><th>Unidade</th><th>Perfil</th><th>Ativo</th><th></th></tr></thead><tbody>
-      ${l.map(u => { const eu = u.uid === usuarioFb.uid; return `<tr data-uid="${esc(u.uid)}">
-        <td><b>${esc(u.nome)}</b><br><small>usuário: ${esc(u.usuario)}${eu ? " · você" : ""}</small></td>
-        <td><select data-campo="unidade" ${eu ? "disabled" : ""} aria-label="Unidade">${optsUn}</select></td>
-        <td><select data-campo="perfil" ${eu ? "disabled" : ""} aria-label="Perfil"><option value="ATENDENTE">Atendente</option><option value="ADMIN">Administrador</option></select></td>
-        <td><input type="checkbox" data-campo="ativo" ${u.ativo ? "checked" : ""} ${eu ? "disabled" : ""} aria-label="Ativo"></td>
-        <td>${eu ? '<button class="linkbtn2" data-act="minha-senha">Alterar senha</button>' : `<button class="linkbtn2" data-act="senha">Alterar senha</button>`}</td></tr>`; }).join("")}</tbody></table></div>` : '<p class="vazio">Nenhum usuário.</p>';
-    l.forEach(u => { const tr = $(`tr[data-uid="${u.uid}"]`); if (!tr) return; $("[data-campo=unidade]", tr).value = u.unidade; $("[data-campo=perfil]", tr).value = u.perfil; });
-  }, e => { $("#ulista").innerHTML = `<p class="vazio erro">${esc(msgErro(e))}</p>`; });
-  desligar.push(() => ref.off("value", cb));
-
-  $("#ulista").onchange = async e => {
-    const el = e.target, campo = el.dataset.campo; if (!campo) return;
-    const uid = el.closest("tr").dataset.uid, valor = campo === "ativo" ? el.checked : el.value;
-    try { await db.ref("usuarios/" + uid + "/" + campo).set(valor); auditar("USUARIO_SALVO", {}, `${uid} · ${campo} = ${valor}`); toast("Usuário atualizado"); }
-    catch(err){ toast("Não foi possível salvar: " + msgErro(err), true); }
-  };
-  /* Nova senha: o Firebase não deixa um navegador trocar a senha de outra pessoa, então o sistema
-     cria uma conta nova para o mesmo usuário (mesmo nome, unidade e perfil) e desativa a antiga. */
-  $("#ulista").onclick = e => {
-    if (e.target.closest("[data-act=minha-senha]")) return abrirTrocaSenha();
-    const b = e.target.closest("[data-act=senha]"); if (!b) return;
-    const td = b.parentElement, uid = b.closest("tr").dataset.uid, u = listaUsuarios.find(x => x.uid === uid); if (!u) return;
-    td.innerHTML = `<div class="ns"><input type="password" placeholder="nova senha" autocomplete="new-password" aria-label="Nova senha para ${esc(u.usuario)}"><button class="ic" data-ok title="Salvar nova senha" aria-label="Salvar nova senha">${ICON.ok}</button></div>`;
-    const inp = $("input", td); inp.focus();
-    $("[data-ok]", td).onclick = async () => {
-      const senha = inp.value;
-      if (!senhaForte(senha)){ toast(REGRA_SENHA, true); return; }
-      $("[data-ok]", td).disabled = true;
-      try {
-        const versao = (u.versao || 1) + 1, novoUid = await criarContaAuth(u.usuario, versao, senha), email = emailInterno(u.usuario, versao);
-        await db.ref().update({
-          ["usuarios/" + novoUid]: {nome: u.nome, usuario: u.usuario, email, unidade: u.unidade, perfil: u.perfil, ativo: u.ativo === true, versao},
-          ["usuarios/" + uid + "/ativo"]: false,
-          ["usuarios/" + uid + "/substituido"]: true,
-          [chaveLogin(u.usuario)]: {email, uid: novoUid}
-        });
-        auditar("USUARIO_SALVO", {}, `nova senha: ${u.usuario}`);
-        toast("Nova senha definida para " + u.usuario);
-      } catch(err){ toast(erroAuth(err), true); $("[data-ok]", td).disabled = false; }
-    };
-  };
-}
-
 /* ---------- Aba Dashboard ---------- */
-const COR = { s1: "#257de0", s2: "#f47230", good: "#0aac23", warning: "#fbb315", serious: "#f18a59", neutro: "#b5b5b5" };
-let filtroDash = null;
+/* =====================================================
+   DASHBOARD
+   Cores conferidas com o validador de paletas (daltonismo, visão normal e contraste):
+   - situação: as mesmas cores das etiquetas do sistema (Assinado, Pendente, Expirado, Cancelado);
+   - "Gerados": azul-claro da identidade LAMIC;
+   - tempo até assinar: uma só cor, do claro ao escuro (faixas em ordem);
+   - horários: uma só cor, mais escuro = mais links.
+   Todo gráfico tem a sua tabela ("Ver tabela") e mostra os valores ao passar o mouse ou com o teclado.
+   ===================================================== */
+const COR = {ger: "#3897BB", ass: "#15803D", pend: "#1D4ED8", exp: "#5B6472", can: "#B42318", grade: "#e7e7e7", eixo: "#c2c2c2", fraco: "#c4cad6",
+  tempo: ["#84b9f3", "#519ced", "#257de0", "#1b64be", "#0f4a96"],
+  calor: ["#eef1f6", "#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#0f4a96"]};
+const ST_DASH = [["assinados", "Assinados", COR.ass], ["pendentes", "Pendentes", COR.pend], ["expirados", "Expirados", COR.exp], ["cancelados", "Cancelados", COR.can]];
+const FAIXAS_TEMPO = [[15, "Até 15 min"], [60, "15 a 60 min"], [180, "1 a 3 h"], [720, "3 a 12 h"], [Infinity, "12 a 24 h"]];
+const SEMANA = [[1, "Seg", "Segunda"], [2, "Ter", "Terça"], [3, "Qua", "Quarta"], [4, "Qui", "Quinta"], [5, "Sex", "Sexta"], [6, "Sáb", "Sábado"], [0, "Dom", "Domingo"]];
+const pct0 = n => Math.round(n * 100) + "%";
+let filtroDash = null, dadosDash = null, dicasDash = [];
+
 function telaDashboard(){
   const fixa = perfil.unidade !== "TODAS";
   if (!filtroDash) filtroDash = {preset: "30", de: somaDias(hojeISO(), -29), ate: hojeISO(), unidade: fixa ? perfil.unidade : "TODAS"};
   $("#conteudo").innerHTML = `
-    <div class="filtros dash">
-      <select id="dper" aria-label="Período">
-        <option value="7">Últimos 7 dias</option><option value="30">Últimos 30 dias</option><option value="90">Últimos 90 dias</option>
-        <option value="mes">Este mês</option><option value="custom">Personalizado…</option></select>
-      <span id="dcustom" hidden><input type="date" id="dde" aria-label="De"> <input type="date" id="date" aria-label="Até"></span>
-      <select id="dun" aria-label="Unidade" ${fixa ? "disabled" : ""}><option value="TODAS">Todas as unidades</option>${UNIDADES.map(x => `<option value="${x[0]}">${x[0]} – ${esc(x[1])}</option>`).join("")}</select>
-      <button class="sec" id="dref">${ICON.ref} Atualizar</button>
-      <small id="dupd"></small>
-    </div>
-    <div id="dash"><p class="vazio">Carregando…</p></div>`;
+    <div class="cfg-top"><h1>Dashboard</h1><p>Acompanhamento dos termos gerados e assinados${fixa ? " · " + esc(nomeUnidade(perfil.unidade)) : ""}</p></div>
+    <div class="cfg dsh">
+      <div class="filtros dash">
+        <select id="dper" aria-label="Período">
+          <option value="7">Últimos 7 dias</option><option value="30">Últimos 30 dias</option><option value="90">Últimos 90 dias</option>
+          <option value="mes">Este mês</option><option value="custom">Personalizado…</option></select>
+        <span id="dcustom" hidden><input type="date" id="dde" aria-label="De"> <input type="date" id="date" aria-label="Até"></span>
+        <select id="dun" aria-label="Unidade" ${fixa ? "disabled" : ""}><option value="TODAS">Todas as unidades</option>${UNIDADES.map(x => `<option value="${x[0]}">${x[0]} – ${esc(x[1])}</option>`).join("")}</select>
+        <button class="sec" id="dref">${ICON.ref} Atualizar</button>
+        <small id="dupd"></small>
+      </div>
+      <div id="dash"><p class="vazio">Carregando…</p></div>
+    </div>`;
   $("#dper").value = filtroDash.preset; $("#dun").value = filtroDash.unidade;
   $("#dde").value = filtroDash.de; $("#date").value = filtroDash.ate; $("#dcustom").hidden = filtroDash.preset !== "custom";
   const aplicar = () => {
@@ -1167,13 +1607,20 @@ function telaDashboard(){
   };
   ["#dper", "#dun", "#dde", "#date"].forEach(s => $(s).onchange = aplicar);
   $("#dref").onclick = aplicar;
+  const raiz = $("#dash");
+  raiz.addEventListener("click", e => {   // "Ver tabela" / "Ver gráfico" de cada cartão
+    const b = e.target.closest("[data-vt]"); if (!b) return;
+    const k = b.dataset.vt, g = $(`[data-graf="${k}"]`, raiz), t = $(`[data-tab="${k}"]`, raiz), tabela = t.hidden;
+    t.hidden = !tabela; g.hidden = tabela; b.textContent = tabela ? "Ver gráfico" : "Ver tabela"; b.setAttribute("aria-expanded", tabela);
+    if (!tabela) redesenharDash();
+  });
+  ligarDicasDash(raiz);
   carregarDash();
 }
 
-let dadosDash = null;
 async function carregarDash(){
   const el = $("#dash"); if (!el) return;
-  el.classList.add("carregando");
+  el.classList.add("carregando");   // a tela anterior fica, mais clara, até chegar a nova
   try {
     const de = Date.parse(filtroDash.de + "T00:00:00-03:00"), ate = Date.parse(filtroDash.ate + "T23:59:59.999-03:00");
     if (!(ate >= de)) throw new Error("Período inválido.");
@@ -1198,85 +1645,199 @@ function calcularDash(regs, de, ate){
   for (let d = de; d <= ate; d += 864e5){ const k = diaDe(d); if (!dias[k]){ dias[k] = {dia: k, gerados: 0, assinados: 0}; chaves.push(k); } }
   const tot = {gerados: 0, assinados: 0, pendentes: 0, expirados: 0, cancelados: 0};
   const porUnidade = {}, porAtendente = {}, tempos = [], pendentes = [], agora = agoraServidor();
+  const calor = Array.from({length: 7}, () => Array(24).fill(0));   // [dia da semana][hora], em UTC-3
   regs.forEach(r => {
-    const p = r.publico, st = statusReal(p), un = p.unidade;
-    tot.gerados++;
+    const p = r.publico, st = statusReal(p), un = p.unidade, br = new Date(p.criadoEm - 3 * 36e5);
+    tot.gerados++; calor[br.getUTCDay()][br.getUTCHours()]++;
     if (dias[diaDe(p.criadoEm)]) dias[diaDe(p.criadoEm)].gerados++;
     if (p.assinadoEm && p.assinadoEm >= de && p.assinadoEm <= ate && dias[diaDe(p.assinadoEm)]) dias[diaDe(p.assinadoEm)].assinados++;
     const pu = porUnidade[un] || (porUnidade[un] = {unidade: un, gerados: 0, assinados: 0, pendentes: 0, expirados: 0, cancelados: 0});
-    const nomeAt = r.criadoPor ? r.criadoPor.nome : "—";
-    const pa = porAtendente[nomeAt] || (porAtendente[nomeAt] = {atendente: nomeAt, gerados: 0, assinados: 0});
+    const nomeAt = r.criadoPor ? String(r.criadoPor.nome || "—") : "—", chaveAt = r.criadoPor ? r.criadoPor.uid || nomeAt : "—";
+    const pa = porAtendente[chaveAt] || (porAtendente[chaveAt] = {atendente: nomeAt, gerados: 0, assinados: 0});
     pu.gerados++; pa.gerados++;
-    if (st === "ASSINADO"){ tot.assinados++; pu.assinados++; pa.assinados++; if (p.assinadoEm) tempos.push((p.assinadoEm - p.criadoEm) / 60000); }
-    else if (st === "PENDENTE"){ tot.pendentes++; pu.pendentes++; pendentes.push({pedido: p.pedido, unidade: un, criadoEm: p.criadoEm, criadoPor: nomeAt, horas: Math.round((agora - p.criadoEm) / 36e5)}); }
+    if (st === "ASSINADO"){ tot.assinados++; pu.assinados++; pa.assinados++; if (p.assinadoEm) tempos.push(Math.max(0, (p.assinadoEm - p.criadoEm) / 60000)); }
+    else if (st === "PENDENTE"){ tot.pendentes++; pu.pendentes++; pendentes.push({pedido: p.pedido, unidade: un, criadoEm: p.criadoEm, expiraEm: p.expiraEm, criadoPor: nomeAt, horas: Math.round((agora - p.criadoEm) / 36e5)}); }
     else if (st === "EXPIRADO"){ tot.expirados++; pu.expirados++; }
     else if (st === "CANCELADO"){ tot.cancelados++; pu.cancelados++; }
   });
   tempos.sort((a, b) => a - b);
   const n = tempos.length, mediana = n ? (n % 2 ? tempos[(n - 1) / 2] : (tempos[n / 2 - 1] + tempos[n / 2]) / 2) : null;
+  const faixas = FAIXAS_TEMPO.map(([, nome]) => ({nome, n: 0}));
+  tempos.forEach(t => faixas[FAIXAS_TEMPO.findIndex(([lim]) => t <= lim)].n++);
   const validos = tot.gerados - tot.cancelados;
   pendentes.sort((a, b) => b.horas - a.horas);
   return {
-    totais: tot, taxaAssinatura: validos > 0 ? tot.assinados / validos : null, medianaMinutos: mediana,
-    assinadosEm1h: n ? tempos.filter(t => t <= 60).length / n : null,
+    totais: tot, validos, taxaAssinatura: validos > 0 ? tot.assinados / validos : null, medianaMinutos: mediana,
+    assinadosEm1h: n ? tempos.filter(t => t <= 60).length / n : null, tempoFaixas: faixas, calor,
     porDia: chaves.map(k => dias[k]),
     porUnidade: Object.values(porUnidade).sort((a, b) => b.gerados - a.gerados),
-    porAtendente: Object.values(porAtendente).sort((a, b) => b.gerados - a.gerados).slice(0, 15),
+    porAtendente: Object.values(porAtendente).sort((a, b) => b.gerados - a.gerados || a.atendente.localeCompare(b.atendente)),
     pendentesAntigos: pendentes.slice(0, 10)
   };
 }
 
+/* Dica (tooltip) de cada marca: guarda o texto aqui e a marca leva só o número (data-d) */
+const dica = (titulo, linhas) => (dicasDash.push({titulo, linhas}), dicasDash.length - 1);
+function ligarDicasDash(raiz){
+  const tip = () => $("#dtip", raiz);
+  const mostrar = a => {
+    const x = dicasDash[a.dataset.d], t = tip(); if (!x || !t) return;
+    t.replaceChildren(criarEl("div", "th", x.titulo));
+    x.linhas.forEach(([v, rot, cor]) => {   // valor em destaque; o nome vem depois
+      const l = criarEl("div", "tr"); if (cor){ const k = criarEl("i", "lk"); k.style.background = cor; l.append(k); }
+      l.append(criarEl("b", "", v), criarEl("span", "", rot)); t.append(l);
+    });
+    t.hidden = false; a.classList.add("ativo");
+    const rb = raiz.getBoundingClientRect(), ab = a.getBoundingClientRect();
+    let x0 = ab.left - rb.left + ab.width / 2 - t.offsetWidth / 2, y0 = ab.top - rb.top - t.offsetHeight - 8;
+    if (y0 < 0) y0 = ab.bottom - rb.top + 8;
+    t.style.left = Math.max(4, Math.min(rb.width - t.offsetWidth - 4, x0)) + "px"; t.style.top = y0 + "px";
+  };
+  const esconder = a => { if (a) a.classList.remove("ativo"); if (tip()) tip().hidden = true; };
+  raiz.addEventListener("pointerover", e => { const a = e.target.closest("[data-d]"); if (a) mostrar(a); });
+  raiz.addEventListener("pointerout", e => { const a = e.target.closest("[data-d]"); if (a && !a.contains(e.relatedTarget)) esconder(a); });
+  raiz.addEventListener("focusin", e => { const a = e.target.closest("[data-d]"); if (a) mostrar(a); });
+  raiz.addEventListener("focusout", e => { const a = e.target.closest("[data-d]"); if (a) esconder(a); });
+  raiz.addEventListener("keydown", e => {   // mapa de horários: as setas andam pelas células
+    const a = e.target.closest(".d-calor [data-d]"); if (!a) return;
+    const mv = {ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0]}[e.key]; if (!mv) return;
+    const prox = $(`.d-calor [data-l="${+a.dataset.l + mv[0]}"][data-c="${+a.dataset.c + mv[1]}"]`, raiz); if (!prox) return;
+    e.preventDefault(); a.tabIndex = -1; prox.tabIndex = 0; prox.focus();
+  });
+}
+function criarEl(tag, classe, texto){ const e = document.createElement(tag); if (classe) e.className = classe; if (texto != null) e.textContent = texto; return e; }
+
 function desenharDash(d){
-  const t = d.totais, el = $("#dash");
-  const tile = (rot, val, sub) => `<div class="kpi"><div class="kv">${val}</div><div class="kl">${rot}</div>${sub ? `<div class="ks">${sub}</div>` : ""}</div>`;
+  const t = d.totais, el = $("#dash"), tx = d.taxaAssinatura; dicasDash = [];
+  const tile = (ic, cor, rot, val, sub, extra = "") => `<section class="card d-tile"><div class="d-tile-c"><span class="d-ic" style="--c:${cor}" aria-hidden="true">${ICON[ic]}</span><p class="d-rot">${rot}</p></div>
+    <p class="d-val">${val}</p><p class="d-sub">${sub}</p>${extra}</section>`;
+  const cab = (id, titulo, sub, tabela = true) => `<div class="d-cab"><div><h2>${titulo}</h2><p class="d-sub">${sub}</p></div>${tabela ? `<button type="button" class="linkbtn2" data-vt="${id}" aria-expanded="false">Ver tabela</button>` : ""}</div>`;
+  const legStatus = `<div class="leg">${ST_DASH.map(([, n, c]) => `<span><i class="sw" style="background:${c}"></i>${n}</span>`).join("")}</div>`;
+  const nt = d.tempoFaixas.reduce((a, x) => a + x.n, 0);
   el.innerHTML = `
-    <div class="kpis">
-      ${tile("Links gerados", num(t.gerados), "no período")}
-      ${tile("Assinados", num(t.assinados), d.taxaAssinatura == null ? "" : pct(d.taxaAssinatura) + " dos links válidos")}
-      ${tile("Pendentes", num(t.pendentes), "aguardando o paciente")}
-      ${tile("Expirados / cancelados", num(t.expirados + t.cancelados), `${num(t.expirados)} expirados · ${num(t.cancelados)} cancelados`)}
-      ${tile("Tempo até assinar", duracao(d.medianaMinutos), d.assinadosEm1h == null ? "mediana" : `mediana · ${pct(d.assinadosEm1h)} em até 1 h`)}
+    <div class="d-topo">
+      <section class="card d-hero">
+        <div class="d-tile-c"><span class="d-ic" style="--c:${COR.ass}" aria-hidden="true">${ICON.chart}</span><p class="d-rot">Taxa de assinatura</p></div>
+        <p class="d-heroval">${tx == null ? "—" : pct(tx)}</p>
+        <div class="d-meter" role="img" aria-label="${tx == null ? "Sem links válidos no período" : pct(tx) + " dos links válidos foram assinados"}"><i style="width:${tx == null ? 0 : (tx * 100).toFixed(1)}%"></i></div>
+        <div class="d-hero-pe"><div><b>${num(t.assinados)}</b><span>assinados</span></div><div><b>${num(d.validos - t.assinados)}</b><span>sem assinatura</span></div><div><b>${num(d.validos)}</b><span>links válidos</span></div></div>
+        <p class="d-sub">Links cancelados não entram na conta.</p>
+      </section>
+      <div class="d-tiles">
+        ${tile("file", COR.ger, "Links gerados", num(t.gerados), "no período", '<div class="d-spark" id="dspark"></div>')}
+        ${tile("relogio", COR.pend, "Pendentes", num(t.pendentes), "aguardando o paciente")}
+        ${tile("ampulheta", COR.exp, "Expirados e cancelados", num(t.expirados + t.cancelados), `${num(t.expirados)} expirados · ${num(t.cancelados)} cancelados`)}
+        ${tile("ok", COR.ass, "Tempo até assinar", duracao(d.medianaMinutos), d.assinadosEm1h == null ? "mediana" : `mediana · ${pct(d.assinadosEm1h)} em até 1 h`)}
+      </div>
     </div>
-    <section class="card">
-      <div class="lh"><h2>Links gerados e assinados por dia</h2><button class="linkbtn2" id="vtab">Ver tabela</button></div>
-      <div class="leg"><span><i class="lk" style="background:${COR.s1}"></i>Gerados</span><span><i class="lk" style="background:${COR.s2}"></i>Assinados</span></div>
-      <div class="chart" id="gdia"></div>
-      <div id="tdia" hidden></div>
-    </section>
-    <section class="card">
-      <div class="lh"><h2>Por unidade</h2></div>
-      <div class="leg">
-        <span><i class="sw" style="background:${COR.good}"></i>Assinados</span><span><i class="sw" style="background:${COR.warning}"></i>Pendentes</span>
-        <span><i class="sw" style="background:${COR.serious}"></i>Expirados</span><span><i class="sw" style="background:${COR.neutro}"></i>Cancelados</span></div>
-      <div id="tun"></div>
+    <section class="card d-card">
+      ${cab("dia", "Links gerados e assinados por dia", "Quantos links foram gerados e quantos termos foram assinados em cada dia")}
+      <div class="leg"><span><i class="lk" style="background:${COR.ger}"></i>Gerados</span><span><i class="lk" style="background:${COR.ass}"></i>Assinados</span></div>
+      <div class="chart" id="gdia" data-graf="dia"></div>
+      <div data-tab="dia" hidden>${tabela(["Dia", "Gerados", "Assinados"], d.porDia.map(x => [diaCurto(x.dia), num(x.gerados), num(x.assinados)]), [1, 2])}</div>
     </section>
     <div class="cols2">
-      <section class="card"><div class="lh"><h2>Pendentes mais antigos</h2></div><div id="tpend"></div></section>
-      <section class="card"><div class="lh"><h2>Por atendente</h2></div><div id="tat"></div></section>
-    </div>`;
+      <section class="card d-card">${cab("sit", "Situação dos links", "Como estão os links gerados no período")}
+        <div data-graf="sit">${graficoSituacao(d)}</div>
+        <div data-tab="sit" hidden>${tabela(["Situação", "Links", "% do total"], ST_DASH.map(([k, n]) => [n, num(t[k]), t.gerados ? pct(t[k] / t.gerados) : "—"]), [1, 2])}</div></section>
+      <section class="card d-card">${cab("tempo", "Tempo até assinar", "Tempo entre gerar o link e o paciente assinar")}
+        <div data-graf="tempo">${graficoTempo(d)}</div>
+        <div data-tab="tempo" hidden>${tabela(["Tempo até assinar", "Termos", "% dos assinados"], d.tempoFaixas.map(x => [x.nome, num(x.n), nt ? pct(x.n / nt) : "—"]), [1, 2])}</div></section>
+    </div>
+    <div class="cols2">
+      <section class="card d-card">${cab("un", "Por unidade", "Links gerados em cada unidade, pela situação")}${legStatus}
+        <div data-graf="un">${graficoUnidades(d)}</div>
+        <div data-tab="un" hidden>${tabela(["Unidade", "Gerados", "Assinados", "Pendentes", "Expirados", "Cancelados", "% assinados"], d.porUnidade.map(x => { const v = x.gerados - x.cancelados;
+          return [nomeUnidade(x.unidade), num(x.gerados), num(x.assinados), num(x.pendentes), num(x.expirados), num(x.cancelados), v > 0 ? pct(x.assinados / v) : "—"]; }), [1, 2, 3, 4, 5, 6])}</div></section>
+      <section class="card d-card">${cab("at", "Por atendente", "Quem mais gerou links no período")}
+        <div data-graf="at">${graficoAtendentes(d)}</div>
+        <div data-tab="at" hidden>${tabela(["Atendente", "Gerados", "Assinados", "% assinados"], d.porAtendente.map(a => [a.atendente, num(a.gerados), num(a.assinados), a.gerados ? pct(a.assinados / a.gerados) : "—"]), [1, 2, 3])}</div></section>
+    </div>
+    <div class="cols2">
+      <section class="card d-card">${cab("hr", "Horários de movimento", "Links gerados por dia da semana e hora do dia")}${graficoHorarios(d)}</section>
+      <section class="card d-card">${cab("pend", "Pendentes mais antigos", "Links que o paciente ainda não assinou", false)}
+        ${d.pendentesAntigos.length
+          ? tabela(["Pedido", "Unidade", "Gerado", "Vence em"], d.pendentesAntigos.map(p => [`<b>${esc(p.pedido || "Sem nº")}</b>`, esc(nomeUnidade(p.unidade)),
+              `<span class="d-nw">${esc(fmt(p.criadoEm))}</span><small class="bloco">por ${esc(p.criadoPor)}</small>`, `<span class="d-nw">${esc(duracao(Math.max(0, (p.expiraEm - agoraServidor()) / 60000)))}</span>`]), [3], true)
+          : '<p class="vazio">Nenhum link pendente.</p>'}</section>
+    </div>
+    <div class="tip d-tip" id="dtip" role="tooltip" hidden></div>`;
+  redesenharDash();
+}
 
-  graficoDia($("#gdia"), d.porDia);
-  $("#tdia").innerHTML = tabela(["Dia", "Gerados", "Assinados"], d.porDia.map(x => [diaCurto(x.dia), num(x.gerados), num(x.assinados)]), [1, 2]);
-  $("#vtab").onclick = () => { const h = $("#tdia").hidden; $("#tdia").hidden = !h; $("#gdia").hidden = h; $("#vtab").textContent = h ? "Ver gráfico" : "Ver tabela"; };
+/* O que depende da largura da tela: gráfico por dia, minigráfico e rótulos dentro da barra de situação */
+function redesenharDash(){
+  if (!dadosDash || !$("#gdia")) return;
+  graficoDia($("#gdia"), dadosDash.porDia);
+  minigrafico($("#dspark"), dadosDash.porDia.map(x => x.gerados));
+  document.querySelectorAll(".d-seg i").forEach(b => { const s = b.querySelector("span"); if (s){ s.hidden = false; s.hidden = s.scrollWidth + 14 > b.clientWidth; } });   // rótulo que não cabe vai para a dica e a tabela
+}
 
-  const maxG = Math.max(1, ...d.porUnidade.map(x => x.gerados));
-  $("#tun").innerHTML = d.porUnidade.length ? `<div class="tbw"><table class="tb">
-    <thead><tr><th>Unidade</th><th style="width:34%"></th><th class="n">Gerados</th><th class="n">Assinados</th><th class="n">Pendentes</th><th class="n">Expirados</th><th class="n">Cancelados</th><th class="n">% assinados</th></tr></thead>
-    <tbody>${d.porUnidade.map(x => {
-      const seg = (v, cor, nome) => v ? `<i style="flex:${v};background:${cor}" title="${nome}: ${v}"></i>` : "";
-      const val = x.gerados - x.cancelados;
-      return `<tr><td>${esc(nomeUnidade(x.unidade))}</td>
-        <td><div class="sbar" style="width:${(x.gerados / maxG * 100).toFixed(1)}%">${seg(x.assinados, COR.good, "Assinados")}${seg(x.pendentes, COR.warning, "Pendentes")}${seg(x.expirados, COR.serious, "Expirados")}${seg(x.cancelados, COR.neutro, "Cancelados")}</div></td>
-        <td class="n">${num(x.gerados)}</td><td class="n">${num(x.assinados)}</td><td class="n">${num(x.pendentes)}</td><td class="n">${num(x.expirados)}</td><td class="n">${num(x.cancelados)}</td>
-        <td class="n"><b>${val > 0 ? pct(x.assinados / val) : "—"}</b></td></tr>`;
-    }).join("")}</tbody></table></div>` : '<p class="vazio">Nenhum link no período.</p>';
+/* Minigráfico do cartão "Links gerados": linha discreta, o último dia em destaque */
+function minigrafico(el, v){
+  if (!el) return;
+  const W = Math.max(120, el.clientWidth || 200), H = 34, n = v.length, max = Math.max(1, ...v);
+  const X = i => n <= 1 ? W / 2 : 4 + i * (W - 8) / (n - 1), Y = x => H - 4 - x / max * (H - 10);
+  el.innerHTML = n ? `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" aria-hidden="true"><path d="${v.map((x, i) => (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(x).toFixed(1)).join(" ")}" fill="none" stroke="${COR.fraco}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="${X(n - 1).toFixed(1)}" cy="${Y(v[n - 1]).toFixed(1)}" r="4" fill="${COR.ger}" stroke="#fff" stroke-width="2"/></svg>` : "";
+}
 
-  $("#tpend").innerHTML = d.pendentesAntigos.length
-    ? tabela(["Pedido", "Unidade", "Gerado em", "Por", "Há"], d.pendentesAntigos.map(p => [`<b>${esc(p.pedido || "Sem nº")}</b>`, esc(nomeUnidade(p.unidade)), esc(fmt(p.criadoEm)), esc(p.criadoPor), duracao(p.horas * 60)]), [4], true)
-    : '<p class="vazio">Nenhum link pendente.</p>';
-  $("#tat").innerHTML = d.porAtendente.length
-    ? tabela(["Atendente", "Gerados", "Assinados", "% assinados"], d.porAtendente.map(a => [esc(a.atendente), num(a.gerados), num(a.assinados), a.gerados ? pct(a.assinados / a.gerados) : "—"]), [1, 2, 3], true)
-    : '<p class="vazio">Sem dados no período.</p>';
+/* Situação: uma barra alta dividida nas 4 situações, com a porcentagem dentro quando cabe */
+function graficoSituacao(d){
+  const t = d.totais; if (!t.gerados) return '<p class="vazio">Nenhum link no período.</p>';
+  const partes = ST_DASH.filter(([k]) => t[k]);
+  return `<div class="d-seg" role="group" aria-label="Situação dos ${num(t.gerados)} links">${partes.map(([k, nome, cor]) => { const s = t[k] / t.gerados;
+      return `<i style="flex:${t[k]};background:${cor}" tabindex="0" aria-label="${nome}: ${num(t[k])} links, ${pct(s)}" data-d="${dica(nome, [[num(t[k]), "links", cor], [pct(s), "do total"]])}"><span>${pct0(s)}</span></i>`; }).join("")}</div>
+    <ul class="d-leg">${ST_DASH.map(([k, nome, cor]) => `<li><i class="sw" style="background:${cor}"></i><span>${nome}</span><b>${num(t[k])}</b></li>`).join("")}</ul>
+    <p class="d-nota">Pendentes ainda podem ser assinados até vencer, ${CONFIG.VALIDADE_HORAS} horas depois de gerados.</p>`;
+}
+
+/* Tempo até assinar: colunas por faixa de tempo, número em cima de cada coluna */
+function graficoTempo(d){
+  const f = d.tempoFaixas, tot = f.reduce((a, x) => a + x.n, 0); if (!tot) return '<p class="vazio">Nenhum termo assinado no período.</p>';
+  const max = Math.max(...f.map(x => x.n));
+  return `<div class="d-cols" role="group" aria-label="Termos assinados por tempo até assinar">${f.map((x, i) => `<div class="d-col">
+      <div class="d-col-a"><b>${num(x.n)}</b>${x.n ? `<i style="height:${Math.max(3, Math.round(x.n / max * 130))}px;background:${COR.tempo[i]}" tabindex="0" aria-label="${x.nome}: ${num(x.n)} termos, ${pct(x.n / tot)}" data-d="${dica(x.nome, [[num(x.n), "termos assinados", COR.tempo[i]], [pct(x.n / tot), "dos assinados"]])}"></i>` : ""}</div>
+      <span>${x.nome}</span></div>`).join("")}</div>
+    <p class="d-nota">Mediana: <b>${duracao(d.medianaMinutos)}</b>${d.assinadosEm1h == null ? "" : ` · ${pct(d.assinadosEm1h)} assinaram em até 1 hora`}</p>`;
+}
+
+/* Barras horizontais: o nome em cima à esquerda, a barra e o total no fim dela */
+function barrasH(itens, max){
+  return `<ul class="d-hbar">${itens.map(x => `<li><div class="d-hb-n"><span>${x.nome}</span><small>${x.nota}</small></div>
+    <div class="d-hb-t"><div class="d-hb-s" style="flex-basis:calc((100% - 52px) * ${(x.total / max).toFixed(4)})">${x.partes}</div><b>${num(x.total)}</b></div></li>`).join("")}</ul>`;
+}
+function graficoUnidades(d){
+  if (!d.porUnidade.length) return '<p class="vazio">Nenhum link no período.</p>';
+  const max = Math.max(...d.porUnidade.map(x => x.gerados));
+  return barrasH(d.porUnidade.map(x => { const v = x.gerados - x.cancelados, nome = nomeUnidade(x.unidade);
+    return {nome: esc(nome), nota: v > 0 ? pct(x.assinados / v) + " assinados" : "—", total: x.gerados,
+      partes: ST_DASH.filter(([k]) => x[k]).map(([k, n, cor]) => `<i style="flex:${x[k]};background:${cor}" tabindex="0" aria-label="${esc(nome)} – ${n}: ${num(x[k])}" data-d="${dica(nome, [[num(x[k]), n.toLowerCase(), cor], [pct(x[k] / x.gerados), "dos links da unidade"]])}"></i>`).join("")}; }), max);
+}
+function graficoAtendentes(d){
+  const l = d.porAtendente.slice(0, 10); if (!l.length) return '<p class="vazio">Nenhum link no período.</p>';
+  const max = Math.max(...l.map(x => x.gerados)), resto = d.porAtendente.length - l.length;
+  return barrasH(l.map(a => ({nome: esc(a.atendente), nota: pct(a.assinados / a.gerados) + " assinados", total: a.gerados,
+    partes: `<i style="flex:1;background:${COR.ger}" tabindex="0" aria-label="${esc(a.atendente)}: ${num(a.gerados)} gerados, ${num(a.assinados)} assinados" data-d="${dica(a.atendente, [[num(a.gerados), "links gerados", COR.ger], [num(a.assinados), "assinados"], [pct(a.assinados / a.gerados), "assinados"]])}"></i>`})), max)
+    + (resto > 0 ? `<p class="d-nota">E mais ${resto} ${resto === 1 ? "pessoa" : "pessoas"}: veja todas em “Ver tabela”.</p>` : "");
+}
+
+/* Horários: grade dia da semana × hora; quanto mais escuro, mais links */
+function graficoHorarios(d){
+  const c = d.calor, max = Math.max(0, ...c.flat());
+  let h0 = 7, h1 = 19; c.forEach(l => l.forEach((v, h) => { if (v){ h0 = Math.min(h0, h); h1 = Math.max(h1, h); } }));
+  const horas = Array.from({length: h1 - h0 + 1}, (_, i) => h0 + i), hh = h => `${h}h às ${h + 1}h`;
+  if (!max) return '<div data-graf="hr"><p class="vazio">Nenhum link no período.</p></div><div data-tab="hr" hidden></div>';
+  const passo = v => v ? Math.ceil(v / max * 6) : 0;
+  let pico = [0, 0, 0]; SEMANA.forEach(([dw, , nome]) => horas.forEach(h => { if (c[dw][h] > pico[0]) pico = [c[dw][h], nome, h]; }));
+  return `<div data-graf="hr"><div class="d-calor" role="group" aria-label="Links por dia da semana e hora. Mais movimento: ${pico[1]}, ${hh(pico[2])}, ${num(pico[0])} links" style="--n:${horas.length}">
+      <span></span>${horas.map(h => `<span class="d-cal-h">${h}h</span>`).join("")}
+      ${SEMANA.map(([dw, curto, nome], l) => `<span class="d-cal-d">${curto}</span>${horas.map((h, ci) => { const v = c[dw][h];
+        return `<i style="background:${COR.calor[passo(v)]}" tabindex="${l || ci ? -1 : 0}" data-l="${l}" data-c="${ci}" aria-label="${nome}, ${hh(h)}: ${num(v)} links" data-d="${dica(`${nome}, ${hh(h)}`, [[num(v), v === 1 ? "link gerado" : "links gerados", v ? COR.calor[passo(v)] : ""]])}"></i>`; }).join("")}`).join("")}
+    </div>
+    <div class="d-cal-esc"><span>Menos</span>${COR.calor.slice(1).map(x => `<i style="background:${x}"></i>`).join("")}<span>Mais</span><small>até ${num(max)} ${max === 1 ? "link" : "links"} por hora · use as setas para andar pela grade</small></div>
+    <p class="d-nota">Mais movimento: <b>${pico[1]}, ${hh(pico[2])}</b> (${num(pico[0])} links no período).</p></div>
+    <div data-tab="hr" hidden>${tabela(["Dia", ...horas.map(h => h + "h")], SEMANA.map(([dw, , nome]) => [nome, ...horas.map(h => num(c[dw][h]))]), horas.map((_, i) => i + 1))}</div>`;
 }
 
 function tabela(cab, linhas, numericas = [], html = false){
@@ -1285,29 +1846,36 @@ function tabela(cab, linhas, numericas = [], html = false){
     <tbody>${linhas.map(l => `<tr>${l.map((v, i) => `<td${n(i)}>${html ? v : esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
-/* Gráfico de linhas (SVG) com cruz de leitura e dica */
+/* Gráfico de linhas (SVG): área clara sob "Gerados", ponto e valor no fim de cada linha, cruz de leitura e dica */
 function graficoDia(el, dados){
-  const series = [{k: "gerados", nome: "Gerados", cor: COR.s1}, {k: "assinados", nome: "Assinados", cor: COR.s2}];
-  const W = Math.max(320, el.clientWidth || 760), H = 260, m = {t: 14, r: 84, b: 30, l: 40};
+  const series = [{k: "gerados", nome: "Gerados", cor: COR.ger}, {k: "assinados", nome: "Assinados", cor: COR.ass}];
+  const W = Math.max(320, el.clientWidth || 760), H = 280, m = {t: 16, r: 118, b: 30, l: 40};
   const iw = W - m.l - m.r, ih = H - m.t - m.b, n = dados.length;
+  if (!n){ el.innerHTML = '<p class="vazio">Nenhum dia no período.</p>'; return; }
   const max = Math.max(1, ...dados.map(d => Math.max(d.gerados, d.assinados)));
   const passo = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000].find(s => max / s <= 4) || Math.ceil(max / 4);
   const topo = Math.ceil(max / passo) * passo;
   const X = i => m.l + (n <= 1 ? iw / 2 : i * iw / (n - 1)), Y = v => m.t + ih - v / topo * ih;
-  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Links gerados e assinados por dia">`;
+  const caminho = k => dados.map((d, i) => (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(d[k]).toFixed(1)).join(" ");
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Links gerados e assinados por dia. Use Ver tabela para ler todos os valores.">`;
   for (let v = 0; v <= topo; v += passo){
-    s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${v ? "#e7e7e7" : "#c2c2c2"}" stroke-width="1"/>`;
+    s += `<line x1="${m.l}" x2="${W - m.r + 8}" y1="${Y(v)}" y2="${Y(v)}" stroke="${v ? COR.grade : COR.eixo}" stroke-width="1"/>`;
     s += `<text x="${m.l - 8}" y="${Y(v) + 4}" text-anchor="end" class="tk">${v}</text>`;
   }
   const qtdRot = Math.min(n, Math.max(2, Math.floor(iw / 70)));
   for (let j = 0; j < qtdRot; j++){ const i = Math.round(j * (n - 1) / Math.max(1, qtdRot - 1)); s += `<text x="${X(i)}" y="${H - 8}" text-anchor="middle" class="tk">${diaCurto(dados[i].dia)}</text>`; }
-  const fins = [];
-  series.forEach(se => {
-    s += `<path d="${dados.map((d, i) => (i ? "L" : "M") + X(i).toFixed(1) + " " + Y(d[se.k]).toFixed(1)).join(" ")}" fill="none" stroke="${se.cor}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
-    fins.push({y: Y(dados[n - 1][se.k]), se});
+  s += `<path d="${caminho("gerados")} L${X(n - 1).toFixed(1)} ${Y(0)} L${X(0).toFixed(1)} ${Y(0)} Z" fill="${COR.ger}" fill-opacity=".1"/>`;
+  series.forEach(se => { s += `<path d="${caminho(se.k)}" fill="none" stroke="${se.cor}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`; });
+  /* Fim de cada linha: ponto, valor e nome. Se os dois ficarem colados, os rótulos se afastam e um traço liga cada um ao seu ponto */
+  const fins = series.map(se => ({se, v: dados[n - 1][se.k], yp: Y(dados[n - 1][se.k])})).map(f => Object.assign(f, {y: f.yp}));
+  fins.sort((a, b) => a.yp - b.yp);
+  if (fins[1].y - fins[0].y < 18){ const meio = (fins[0].yp + fins[1].yp) / 2; fins[0].y = meio - 9; fins[1].y = meio + 9; }
+  fins.forEach(f => {
+    const xl = X(n - 1) + 14;
+    if (Math.abs(f.y - f.yp) > 1) s += `<line x1="${X(n - 1) + 5}" y1="${f.yp}" x2="${xl - 3}" y2="${f.y}" stroke="${COR.eixo}" stroke-width="1"/>`;
+    s += `<text x="${xl}" y="${f.y + 4}" class="dl"><tspan class="dv">${num(f.v)}</tspan> ${f.se.nome}</text>`;
   });
-  fins.sort((a, b) => a.y - b.y); if (fins[1].y - fins[0].y < 15){ const meio = (fins[0].y + fins[1].y) / 2; fins[0].y = meio - 7.5; fins[1].y = meio + 7.5; }
-  fins.forEach(f => s += `<text x="${X(n - 1) + 8}" y="${f.y + 4}" class="dl">${f.se.nome}</text>`);
+  series.forEach(se => { s += `<circle cx="${X(n - 1)}" cy="${Y(dados[n - 1][se.k])}" r="4" fill="${se.cor}" stroke="#fff" stroke-width="2"/>`; });
   s += `<g id="xh" style="display:none"><line id="xhl" y1="${m.t}" y2="${m.t + ih}" stroke="#9c9c9c" stroke-width="1"/>${series.map(se => `<circle class="xhd" r="4.5" fill="${se.cor}" stroke="#fff" stroke-width="2"/>`).join("")}</g>`;
   s += `<rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent" tabindex="0" id="xhr" aria-label="Use as setas para ver cada dia"/></svg><div class="tip" id="tip" hidden></div>`;
   el.innerHTML = s;
@@ -1318,15 +1886,11 @@ function graficoDia(el, dados){
     atual = Math.max(0, Math.min(n - 1, i)); const d = dados[atual], x = X(atual);
     g.style.display = ""; linha.setAttribute("x1", x); linha.setAttribute("x2", x);
     series.forEach((se, k) => { pts[k].setAttribute("cx", x); pts[k].setAttribute("cy", Y(d[se.k])); });
-    tip.replaceChildren();
-    const h = document.createElement("div"); h.className = "th"; h.textContent = new Date(d.dia + "T12:00:00-03:00").toLocaleDateString("pt-BR", {weekday: "short", day: "2-digit", month: "2-digit"}); tip.appendChild(h);
-    series.forEach(se => { const row = document.createElement("div"); row.className = "tr";
-      const k = document.createElement("i"); k.className = "lk"; k.style.background = se.cor;
-      const v = document.createElement("b"); v.textContent = num(d[se.k]);
-      const nm = document.createElement("span"); nm.textContent = se.nome; row.append(k, v, nm); tip.appendChild(row); });
+    tip.replaceChildren(criarEl("div", "th", new Date(d.dia + "T12:00:00-03:00").toLocaleDateString("pt-BR", {weekday: "short", day: "2-digit", month: "2-digit"})));
+    series.forEach(se => { const row = criarEl("div", "tr"), k = criarEl("i", "lk"); k.style.background = se.cor; row.append(k, criarEl("b", "", num(d[se.k])), criarEl("span", "", se.nome)); tip.appendChild(row); });
     tip.hidden = false;
-    const esc_ = el.getBoundingClientRect(), px = x / W * esc_.width;
-    tip.style.left = Math.min(esc_.width - tip.offsetWidth - 4, Math.max(4, px + 12)) + "px"; tip.style.top = "8px";
+    const caixa = el.getBoundingClientRect(), px = x / W * caixa.width;
+    tip.style.left = Math.min(caixa.width - tip.offsetWidth - 4, Math.max(4, px + 12)) + "px"; tip.style.top = "8px";
   };
   const esconder = () => { g.style.display = "none"; tip.hidden = true; };
   r.addEventListener("pointermove", e => { const b = el.querySelector("svg").getBoundingClientRect(); const x = (e.clientX - b.left) / b.width * W; mostrar(n <= 1 ? 0 : Math.round((x - m.l) / iw * (n - 1))); });
@@ -1335,7 +1899,7 @@ function graficoDia(el, dados){
   r.addEventListener("blur", esconder);
   r.addEventListener("keydown", e => { if (e.key === "ArrowLeft"){ mostrar(atual - 1); e.preventDefault(); } if (e.key === "ArrowRight"){ mostrar(atual + 1); e.preventDefault(); } });
 }
-addEventListener("resize", () => { clearTimeout(window._rz); window._rz = setTimeout(() => { if (dadosDash && $("#gdia")) graficoDia($("#gdia"), dadosDash.porDia); }, 200); });
+addEventListener("resize", () => { clearTimeout(window._rz); window._rz = setTimeout(redesenharDash, 200); });
 
 
 /* Em telas pequenas o CSS mostra cada linha de tabela como cartão; aqui cada célula recebe o título da sua coluna */
