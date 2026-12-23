@@ -109,10 +109,36 @@ function ouvirPerfil(u){
     }
     const antes = JSON.stringify([perfil.perfil, perfil.unidade]), termos = JSON.stringify(perfil.termos || null);
     perfil = p;
-    if (JSON.stringify([p.perfil, p.unidade]) !== antes) rota();
+    if (JSON.stringify([p.perfil, p.unidade]) !== antes){ ouvirCadastros(); rota(); }
     else if (JSON.stringify(p.termos || null) !== termos) aoMudarConfig();
   }, () => {});
   pararPerfil = () => { ref.off("value", cb); pararPerfil = () => {}; };
+}
+
+/* Pedidos de cadastro aguardando: o administrador geral vê a contagem no menu e em Gerenciar */
+let pedidosCadastro = [], pararCadastros = () => {};
+function ouvirCadastros(){
+  pararCadastros(); pedidosCadastro = []; pintarPedidos();
+  if (!ehAdminGeral()) return;
+  const ref = db.ref("cadastros");
+  const cb = ref.on("value", s => {
+    const l = []; s.forEach(c => { const v = c.val(); if (v && v.situacao === "PENDENTE") l.push(Object.assign({uid: c.key}, v)); });
+    pedidosCadastro = l.sort((a, b) => (a.em || 0) - (b.em || 0)); pintarPedidos();
+  }, () => { pedidosCadastro = []; pintarPedidos(); });
+  pararCadastros = () => { ref.off("value", cb); pararCadastros = () => {}; };
+}
+function pintarPedidos(){
+  const n = pedidosCadastro.length, txt = n === 1 ? "1 pedido de cadastro" : n + " pedidos de cadastro";
+  const marca = (el, cls, rot) => {
+    if (!el) return;
+    let b = el.querySelector("." + cls);
+    if (!n){ if (b) b.remove(); if (rot) el.setAttribute("aria-label", rot); return; }
+    if (!b){ b = document.createElement("span"); b.className = cls; el.append(b); }
+    b.textContent = n; el.setAttribute("aria-label", `${rot}, ${txt}`);
+  };
+  marca($('.sb-item[data-aba="configuracoes"]'), "sb-badge", "Configurações");
+  marca($('.cfg-subs a[href="#configuracoes/usuario/gerenciar"]'), "cfg-n", "Gerenciar");
+  desenharPedidos();
 }
 
 /* ================== Rotas ================== */
@@ -124,7 +150,7 @@ function rota(){
   if (h.startsWith("#assinar=")) return location.replace(linkDo(h.slice(9)));   // links antigos
   cabecalho();
   if (!firebaseOk) return telaConfig();
-  if (!authPronto){ $("#app").innerHTML = `<main class="wrap narrow entrada"><section class="card"><p class="vazio">Carregando…</p></section></main>`; return; }
+  if (!authPronto){ telaEntrada(CARREGANDO_AU); return; }
   if (!usuarioFb || !perfil) return telaLogin();
   const aba = h.slice(1).split("/")[0];
   telaPainel(aba === "dashboard" && pode("dashboard") ? "dashboard" : aba === "configuracoes" || aba === "usuarios" ? "configuracoes" : "atendimento");
@@ -136,11 +162,44 @@ function cabecalho(){
   mostrarSidebar(painel);
 }
 
+/* =====================================================
+   TELAS DE ENTRADA (antes do login): mesmo desenho da tela de login do Gestão TI.
+   À esquerda, a marca e o conteúdo; à direita, em branco, a logo e as marcas do grupo.
+   ===================================================== */
+const IC_AU = {
+  user: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>',
+  login: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></svg>',
+  senha: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+  unidade: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M3 21h18M8 7h4M8 11h4M8 15h4"/></svg>',
+  olho: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>'
+};
+/* Campo com ícone; senha ganha o olho de mostrar/esconder */
+function campoAu(id, rotulo, ic, attrs, select = false){
+  const olho = /type="password"/.test(attrs) ? `<button type="button" class="au-olho" aria-label="Mostrar senha" aria-pressed="false">${IC_AU.olho}</button>` : "";
+  return `<label class="au-lbl" for="${id}">${rotulo}</label><div class="au-campo">${IC_AU[ic]}${select ? `<select id="${id}" ${attrs}></select>` : `<input id="${id}" ${attrs}>`}${olho}</div>`;
+}
+function telaEntrada(conteudo){
+  $("#app").innerHTML = `<main class="au"><div class="au-card">
+    <div class="au-esq">
+      <div class="au-marca"><b>Sistema de Termos</b></div>
+      <hr class="au-linha">
+      <div class="au-corpo">${conteudo}</div>
+    </div>
+    <div class="au-dir">
+      <img src="img/logo-lamic.png" alt="LAMIC Laboratório" class="au-logo">
+      <img src="img/marcas-grupo.png" alt="Grupo LAMIC: Laboratório, Vacinas, Kids e Viva+" class="au-marcas">
+    </div>
+  </div></main>`;
+  document.querySelectorAll(".au-olho").forEach(b => { b.onclick = () => {
+    const i = b.parentNode.querySelector("input"), ver = i.type === "password";
+    i.type = ver ? "text" : "password"; b.classList.toggle("on", ver);
+    b.setAttribute("aria-pressed", String(ver)); b.setAttribute("aria-label", ver ? "Esconder senha" : "Mostrar senha");
+  }; });
+}
+const CARREGANDO_AU = '<p class="au-carregando" role="status">Carregando…</p>';
 function telaConfig(){
-  $("#app").innerHTML = `<main class="wrap narrow entrada"><section class="card">
-    <h2>Não foi possível carregar o Firebase</h2>
-    <p>Verifique a conexão com a internet e se os scripts do Firebase estão no <b>index.html</b>. Depois recarregue a página.</p>
-  </section></main>`;
+  telaEntrada(`<h1 class="au-tit">Não foi possível <span>carregar</span></h1>
+    <p class="au-sub">Verifique a conexão com a internet e se os scripts do Firebase estão no <b>index.html</b>. Depois recarregue a página.</p>`);
 }
 
 /* =====================================================
@@ -199,26 +258,25 @@ function novoDesafio(){
 const desafioOk = () => $("#desafio").hidden || $("#desIn").value.trim().toUpperCase() === $("#desCv").dataset.c;
 
 async function telaLogin(){
-  $("#app").innerHTML = `<main class="wrap narrow entrada"><section class="card login"><p class="vazio">Carregando…</p></section></main>`;
+  telaEntrada(CARREGANDO_AU);
   let configurado = true;
   try { configurado = (await db.ref("config/configurado").once("value")).val() === true; } catch(e){}
   if (!configurado) return telaPrimeiroAcesso();
-  $("#app").innerHTML = `
-  <main class="wrap narrow entrada"><form class="card login" id="fLogin" novalidate>
-    <h2>Entrar</h2>
-    <p class="hint" style="margin-top:-6px">Painel de termos do atendimento LAMIC.</p>
-    <label>Usuário <input id="lg" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
-    <label>Senha <input id="pw" type="password" autocomplete="current-password"></label>
+  telaEntrada(`<h1 class="au-oculto">Entrar no Sistema de Termos</h1>
+  <form class="au-form" id="fLogin" novalidate>
+    ${campoAu("lg", "Usuário", "user", 'autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Seu usuário"')}
+    ${campoAu("pw", "Senha", "senha", 'type="password" autocomplete="current-password" placeholder="Sua senha"')}
     <div class="desafio" id="desafio" hidden>
       <p>Confirme que você não é um robô: digite o código abaixo.</p>
       <div class="des-linha"><canvas id="desCv" width="170" height="52" role="img" aria-label="Código de verificação em imagem"></canvas><button type="button" class="ic" id="desNovo" title="Trocar o código" aria-label="Trocar o código">${ICON.ref}</button></div>
       <input id="desIn" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Código de verificação">
     </div>
-    <div class="err" id="err" role="alert">${esc(msgLogin)}</div>
-    <button id="entrar" class="full">Entrar</button>
-    <p class="hint" style="text-align:center;margin:12px 0 0">Esqueceu a senha? Peça ao administrador do sistema uma nova senha.</p>
-  </form></main>`;
+    <p class="au-msg erro" id="err" role="alert">${esc(msgLogin)}</p>
+    <button id="entrar" class="au-btn">Entrar</button>
+  </form>
+  <p class="au-troca">Não tem cadastro? <button type="button" class="au-link" id="irCadastro">Cadastre-se</button></p>`);
   msgLogin = "";
+  $("#irCadastro").onclick = telaCadastro;
   const mostrarDesafio = sim => { const novo = sim && $("#desafio").hidden; $("#desafio").hidden = !sim; if (novo) novoDesafio(); };
   $("#desNovo").onclick = novoDesafio;
   $("#lg").onchange = async () => {   // ao escolher o usuário, já mostra a verificação se ele estiver com 3 erros
@@ -260,20 +318,99 @@ async function telaLogin(){
   $("#lg").focus();
 }
 
+/* Cadastro pela tela de login: a pessoa cria o próprio usuário e a senha (que nunca passa pelo banco).
+   O pedido fica em cadastros/{uid} até o administrador geral autorizar ou recusar em
+   Configurações → Usuários → Gerenciar. O nome de usuário já fica reservado em logins/. */
+async function telaCadastro(){
+  msgLogin = "";
+  telaEntrada(`<h1 class="au-tit">Criar <span>cadastro</span></h1>
+  <p class="au-sub">Preencha seus dados. O administrador do sistema confere e libera o seu acesso.</p>
+  <form class="au-form" id="fCad" novalidate>
+    ${campoAu("cNome", "Nome completo", "user", 'maxlength="80" autocomplete="name" placeholder="Seu nome completo"')}
+    ${campoAu("cUsr", "Usuário", "login", 'maxlength="30" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ex.: maria.souza"')}
+    <p class="au-dica">É com ele que você vai entrar. Letras minúsculas, números, ponto, traço ou _ (3 a 30).</p>
+    ${campoAu("cUn", "Unidade onde trabalha", "unidade", "", true)}
+    <div class="au-2col"><div>${campoAu("cSen", "Senha", "senha", 'type="password" autocomplete="new-password" placeholder="Crie a senha"')}</div>
+      <div>${campoAu("cSen2", "Confirmar", "senha", 'type="password" autocomplete="new-password" placeholder="Repita a senha"')}</div></div>
+    <p class="au-dica">8 caracteres ou mais, com pelo menos 1 número e 1 símbolo (ex.: ! @ # $ %).</p>
+    <p class="au-msg erro" id="err" role="alert"></p>
+    <button id="cEnviar" class="au-btn">Enviar cadastro</button>
+  </form>
+  <p class="au-troca">Já tem cadastro? <button type="button" class="au-link" id="irLogin">Entrar</button></p>`);
+  $("#cUn").innerHTML = '<option value="">Carregando…</option>';
+  $("#irLogin").onclick = telaLogin;
+  $("#cUsr").oninput = e => { e.target.value = normUsuario(e.target.value).replace(/\s/g, ""); };
+  $("#fCad").onsubmit = async ev => {
+    ev.preventDefault();
+    const b = $("#cEnviar"), err = m => { $("#err").textContent = m; };
+    if (b.disabled) return;
+    const nome = $("#cNome").value.trim().replace(/\s+/g, " ").slice(0, 80), usuario = normUsuario($("#cUsr").value), unidade = $("#cUn").value, senha = $("#cSen").value;
+    if (nome.length < 3) return err("Informe seu nome completo.");
+    if (!usuarioValido(usuario)) return err("Usuário inválido. Use 3 a 30 letras minúsculas, números, ponto, traço ou _.");
+    if (!unidade) return err("Escolha a unidade onde você trabalha.");
+    if (!senhaForte(senha)) return err(REGRA_SENHA);
+    if (senha !== $("#cSen2").value) return err("As duas senhas não são iguais.");
+    err(""); b.disabled = true; b.textContent = "Enviando…";
+    emConfiguracao = true;   // a conta nova entra sozinha no Firebase: a tela não deve abrir o painel
+    let cred = null;
+    try {
+      if ((await db.ref(chaveLogin(usuario)).once("value")).exists()) throw {code: "auth/email-already-in-use"};
+      const c = await contaLivre(auth, usuario, 1, senha); cred = c.cred;
+      await db.ref().update({
+        ["cadastros/" + cred.user.uid]: {nome, usuario, email: c.email, versao: c.versao, unidade, em: TS(), situacao: "PENDENTE"},
+        [chaveLogin(usuario)]: {email: c.email, uid: cred.user.uid}
+      });
+      cred = null;
+      await auth.signOut();
+      emConfiguracao = false;
+      telaCadastroEnviado(nome, usuario);
+    } catch(e){
+      if (cred && cred.user){ try { await cred.user.delete(); } catch(_){ try { await auth.signOut(); } catch(__){} } }   // conta criada sem o pedido: desfaz
+      emConfiguracao = false;
+      err(/email-already-in-use/.test(e && e.code || "") ? "Este usuário já existe ou já foi pedido. Escolha outro."
+        : /PERMISSION_DENIED|permission/i.test(String(e && (e.code || e.message))) ? "Não foi possível enviar o cadastro. Tente de novo ou fale com o administrador." : erroAuth(e));
+      b.disabled = false; b.textContent = "Enviar cadastro";
+    }
+  };
+  $("#cNome").focus();
+  let uns = UNIDADES_PADRAO.map(x => [x[0], x[1], true]);   // os nomes das unidades são públicos
+  try { const v = (await db.ref("config/unidades").once("value")).val(); if (v) uns = Object.keys(v).sort().map(k => [k, v[k].nome, v[k].ativa !== false]); } catch(e){}
+  if (!$("#cUn")) return;   // saiu da tela enquanto carregava
+  $("#cUn").innerHTML = `<option value="">Escolha a unidade</option>` + uns.filter(x => x[2]).map(x => `<option value="${esc(x[0])}">${esc(x[0])} – ${esc(x[1])}</option>`).join("");
+}
+function telaCadastroEnviado(nome, usuario){
+  telaEntrada(`<section id="cadOk">
+    <span class="au-ok-ic" aria-hidden="true">${ICON.ok}</span>
+    <h1 class="au-tit">Cadastro <span>enviado</span></h1>
+    <p class="au-sub">Obrigado, <b id="cadNome"></b>. Seu pedido foi para o administrador do sistema.</p>
+    <p class="au-sub">Quando ele autorizar, entre com o usuário <b id="cadUsr"></b> e a senha que você criou.</p>
+    <button type="button" class="au-btn" id="cadVoltar">Voltar para o login</button>
+  </section>`);
+  $("#cadNome").textContent = nome.split(" ")[0]; $("#cadUsr").textContent = usuario;
+  $("#cadVoltar").onclick = telaLogin; $("#cadVoltar").focus();
+}
+/* Quem entrou mas ainda não tem usuário liberado: diz em que pé está o pedido */
+async function situacaoDoCadastro(uid){
+  let c = null; try { c = (await db.ref("cadastros/" + uid).once("value")).val(); } catch(e){}
+  if (c && c.situacao === "PENDENTE") return "Seu cadastro ainda aguarda a autorização do administrador. Assim que ele liberar, você consegue entrar.";
+  if (c && c.situacao === "RECUSADO") return "Seu cadastro não foi autorizado. Fale com o administrador do sistema.";
+  return "Seu usuário não tem acesso liberado ao painel. Fale com o administrador.";
+}
+
 /* Primeiro acesso: só aparece enquanto o sistema não tem nenhum usuário. Cria o administrador geral. */
 function telaPrimeiroAcesso(){
-  $("#app").innerHTML = `
-  <main class="wrap narrow entrada"><section class="card login">
-    <h2>Configuração inicial</h2>
-    <p class="hint" style="margin-top:-6px">O sistema ainda não tem usuários. Crie agora o <b>administrador</b>: ele vê todas as unidades, o Dashboard e cadastra as atendentes. Esta tela não aparece mais depois disso.</p>
-    <label>Seu nome <input id="pnome" autocomplete="name" placeholder="Ex.: Felipe Santana (TI)"></label>
-    <label>Usuário <input id="pusr" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ex.: felipe"></label>
-    <small class="hint" style="display:block;margin:-8px 0 12px">Letras minúsculas, números, ponto, traço ou _ (3 a 30).</small>
-    <label>Senha <input id="psen" type="password" autocomplete="new-password" placeholder="8+ caracteres, com número e símbolo"></label>
-    <label>Repita a senha <input id="psen2" type="password" autocomplete="new-password"></label>
-    <div class="err" id="err" role="alert"></div>
-    <button id="pcriar" class="full">Criar administrador e entrar</button>
-  </section></main>`;
+  telaEntrada(`<h1 class="au-tit">Configuração <span>inicial</span></h1>
+  <p class="au-sub">O sistema ainda não tem usuários. Crie agora o <b>administrador</b>: ele vê todas as unidades, o Dashboard e cadastra as atendentes. Esta tela não aparece mais depois disso.</p>
+  <div class="au-form">
+    ${campoAu("pnome", "Seu nome", "user", 'autocomplete="name" placeholder="Ex.: Felipe Santana (TI)"')}
+    ${campoAu("pusr", "Usuário", "login", 'autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ex.: felipe"')}
+    <p class="au-dica">Letras minúsculas, números, ponto, traço ou _ (3 a 30).</p>
+    <div class="au-2col"><div>${campoAu("psen", "Senha", "senha", 'type="password" autocomplete="new-password" placeholder="Crie a senha"')}</div>
+      <div>${campoAu("psen2", "Confirmar", "senha", 'type="password" autocomplete="new-password" placeholder="Repita a senha"')}</div></div>
+    <p class="au-dica">8 caracteres ou mais, com pelo menos 1 número e 1 símbolo (ex.: ! @ # $ %).</p>
+    <p class="au-msg erro" id="err" role="alert"></p>
+    <button type="button" id="pcriar" class="au-btn">Criar administrador e entrar</button>
+  </div>`);
   $("#pusr").oninput = e => { e.target.value = normUsuario(e.target.value).replace(/\s/g, ""); };
   $("#pcriar").onclick = async () => {
     const err = m => { $("#err").textContent = m; }, b = $("#pcriar");
@@ -309,22 +446,23 @@ function telaPrimeiroAcesso(){
 
 async function aoMudarLogin(u){
   if (emConfiguracao) return;
-  usuarioFb = u; perfil = null; pararConfig(); pararPerfil(); abaAtual = "";
+  usuarioFb = u; perfil = null; pararConfig(); pararPerfil(); pararCadastros(); abaAtual = "";
   if (!u && $("#trocaSenha")) $("#trocaSenha").remove();
   ultimoUso = Date.now();
   if (u){
     try {
       const p = (await db.ref("usuarios/" + u.uid).once("value")).val();
       if (p && p.ativo === true && !p.substituido && !p.apagado) perfil = p;
-      else { msgLogin = "Seu usuário não tem acesso liberado ao painel. Fale com o administrador."; await auth.signOut(); return; }
+      else { msgLogin = p ? "Seu usuário não tem acesso liberado ao painel. Fale com o administrador." : await situacaoDoCadastro(u.uid); await auth.signOut(); return; }
       let novo = false; try { novo = sessionStorage.getItem("lamic_login_novo") === "1"; sessionStorage.removeItem("lamic_login_novo"); } catch(e){}
       if (novo){ auditar("LOGIN"); db.ref(chaveLogin(p.usuario) + "/falhas").set({n: 0}).catch(() => {}); }   // zera as tentativas erradas
       await ouvirConfig();
       if (usuarioFb !== u) return;   // saiu enquanto carregava
-      ouvirPerfil(u);
+      ouvirPerfil(u); ouvirCadastros();
     } catch(e){ msgLogin = "Não foi possível carregar seu perfil: " + msgErro(e); await auth.signOut(); return; }
   }
   authPronto = true;
+  if (!u && $("#fCad, #cadOk")) return;   // quem está se cadastrando continua na tela do cadastro
   rota();
   let trocar = false; try { trocar = sessionStorage.getItem("lamic_trocar_senha") === "1"; } catch(e){}
   if (u && perfil && trocar) abrirTrocaSenha(true);
@@ -421,6 +559,7 @@ function desenharSidebar(aba){
   document.querySelectorAll(".sb-item").forEach(b => {
     if (b.dataset.aba === aba) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
+  pintarPedidos();
 }
 
 function atualizarHamburguer(){
@@ -782,8 +921,12 @@ async function baixarAssinado(token){
   const a = t.assinatura;
   const r = Object.assign({}, t.publico, {cpf: a.cpf, nascimento: a.nascimento, ip: a.ip, dispositivo: a.dispositivo, hash: a.hashConteudo, hashModelo: a.hashModelo, assinatura: png});
   const mod = await carregarModelo(r.modelo); if (!mod) throw new Error("arquivo do termo não encontrado");
-  const bytes = await gerarPdfAssinado(r, mod.m, mod.bytes);
-  const hash = await sha256(bytes), confere = hash === a.hashPdf;
+  let bytes = await gerarPdfAssinado(r, mod.m, mod.bytes), hash = await sha256(bytes);
+  if (hash !== a.hashPdf){   // assinado antes da logo no cabeçalho: refaz no layout daquela época
+    const antes = await gerarPdfAssinado(r, mod.m, mod.bytes, false, 1), h1 = await sha256(antes);
+    if (h1 === a.hashPdf){ bytes = antes; hash = h1; }
+  }
+  const confere = hash === a.hashPdf;
   baixarArquivo(bytes, `Termo assinado - ${r.pedido ? "Pedido " + r.pedido : "sem pedido"} - ${r.id}.pdf`);
   auditar("PDF_BAIXADO", {token, pedido: r.pedido, unidade: r.unidade}, confere ? "integridade conferida" : "ATENÇÃO: hash diferente do registrado");
   registrarEvento(token, "PDF_BAIXADO", "por " + perfil.nome + (confere ? " · conferido: idêntico ao assinado" : " · ATENÇÃO: diferente do registrado"));
@@ -800,11 +943,19 @@ function authSecundario(){   // cria contas sem desconectar o administrador
   }
   return appSecundario.auth();
 }
+/* A conta de um pedido recusado continua existindo no Firebase com o e-mail interno
+   (o navegador não apaga a conta de outra pessoa): nesse caso usa a versão seguinte (usuario+2@…). */
+async function contaLivre(a, usuario, versao, senha){
+  for (let v = versao; ; v++){
+    try { return {cred: await a.createUserWithEmailAndPassword(emailInterno(usuario, v), senha), versao: v, email: emailInterno(usuario, v)}; }
+    catch(e){ if (!/email-already-in-use/.test(e && e.code || "") || v >= versao + 20) throw e; }
+  }
+}
 async function criarContaAuth(usuario, versao, senha){
   const sec = authSecundario();
-  const cred = await sec.createUserWithEmailAndPassword(emailInterno(usuario, versao), senha);
-  const uid = cred.user.uid; await sec.signOut();
-  return uid;
+  const c = await contaLivre(sec, usuario, versao, senha);
+  const uid = c.cred.user.uid; await sec.signOut();
+  return {uid, versao: c.versao, email: c.email};
 }
 
 /* =====================================================
@@ -844,10 +995,10 @@ function abrirJanela({id = "", titulo, sub = "", topo = "", classe = "", fixa = 
 /* Seção da janela: título numa faixa azul clara, conteúdo embaixo */
 const secaoJanela = (icone, titulo, conteudo, extra = "") => `<section class="jan-sec"><h3 class="jan-sec-t">${icone}<span>${titulo}</span>${extra}</h3><div class="jan-sec-c">${conteudo}</div></section>`;
 /* Confirmação de algo que não se desfaz (apagar). aviso pode ser texto ou uma promessa de texto. */
-function confirmar({titulo, sub, texto, aviso = "", botao, acao}){
+function confirmar({titulo, sub, texto, aviso = "", botao, acao, icone = ICON.lixo}){
   const j = abrirJanela({titulo, sub, classe: "jan-p"});
   j.corpo.innerHTML = `<p class="jan-txt"></p><div class="jan-alerta"></div><div class="err" role="alert"></div>
-    <div class="jan-acoes"><button type="button" class="sec" data-volta>Voltar</button><button type="button" class="perigo-f" data-ok>${ICON.lixo}<span></span></button></div>`;
+    <div class="jan-acoes"><button type="button" class="sec" data-volta>Voltar</button><button type="button" class="perigo-f" data-ok>${icone}<span></span></button></div>`;
   $(".jan-txt", j.corpo).textContent = texto;
   $("[data-ok] span", j.corpo).textContent = botao;
   Promise.resolve(aviso).then(a => { if (j.d.isConnected) $(".jan-alerta", j.corpo).textContent = a || ""; });
@@ -896,6 +1047,7 @@ function telaConfiguracoes(){
       <div id="cfgCorpo"></div>
     </section></div>`;
   sub[2]();
+  pintarPedidos();
 }
 async function salvarConfig(gravar, ok, detalhe, evento = "CONFIG_SALVA"){
   try { await gravar(); auditar(evento, {}, detalhe); toast(ok); return true; }
@@ -1077,7 +1229,7 @@ function abrirUsuario(uid){
 /* Nova senha: o Firebase não deixa um navegador trocar a senha de outra pessoa, então o sistema
    cria uma conta nova para o mesmo usuário (mesmo nome, unidade, perfil e termos) e desativa a antiga. */
 async function novaSenhaPara(u, senha){
-  const versao = proximaVersao(u.usuario), novoUid = await criarContaAuth(u.usuario, versao, senha), email = emailInterno(u.usuario, versao);
+  const {uid: novoUid, versao, email} = await criarContaAuth(u.usuario, proximaVersao(u.usuario), senha);
   const reg = {nome: u.nome, usuario: u.usuario, email, unidade: u.unidade, perfil: u.perfil, ativo: u.ativo === true, versao};
   if (u.termos) reg.termos = u.termos;
   await db.ref().update({
@@ -1089,8 +1241,34 @@ async function novaSenhaPara(u, senha){
   auditar("USUARIO_SALVO", {}, `nova senha: ${u.usuario}`);
 }
 
+/* Pedidos de cadastro feitos na tela de login */
+function desenharPedidos(){
+  const sec = $("#cadPend"); if (!sec) return;
+  const l = pedidosCadastro; sec.hidden = !l.length;
+  $("#cadN").textContent = l.length === 1 ? "1 aguardando" : l.length + " aguardando";
+  $("#cadLista").innerHTML = l.map(c => `<li class="linha" data-cuid="${esc(c.uid)}">
+      <span class="u-av atendente" aria-hidden="true">${esc(inicial(c.nome))}</span>
+      <div class="linha-txt"><b>${esc(c.nome)}</b><small>usuário: ${esc(c.usuario)} · ${esc(nomeUn(c.unidade))}${c.em ? " · pediu em " + esc(fmt(c.em)) : ""}</small></div>
+      <div class="linha-acoes"><button type="button" class="sec perigo" data-act="recusar" aria-label="Recusar o cadastro de ${esc(c.nome)}">${ICON.x} Recusar</button>
+        <button type="button" data-act="autorizar" aria-label="Autorizar o cadastro de ${esc(c.nome)}">${ICON.ok} Autorizar</button></div></li>`).join("");
+}
+function recusarPedido(c){
+  confirmar({titulo: "Recusar cadastro", sub: `${c.nome} · usuário: ${c.usuario}`, botao: "Recusar cadastro", icone: ICON.x,
+    texto: "A pessoa não terá acesso ao painel. O nome de usuário fica livre para um novo pedido.",
+    acao: async () => {
+      const l = (await db.ref(chaveLogin(c.usuario)).once("value")).val();
+      const up = {["cadastros/" + c.uid + "/situacao"]: "RECUSADO", ["cadastros/" + c.uid + "/decisao"]: {em: TS(), por: perfil.nome, uid: usuarioFb.uid}};
+      if (l && l.uid === c.uid) up[chaveLogin(c.usuario)] = null;   // libera o nome de usuário
+      await db.ref().update(up);
+      auditar("USUARIO_SALVO", {}, `cadastro recusado: ${c.usuario} · ${c.nome}`); toast("Cadastro de " + c.usuario + " recusado"); return true;
+    }});
+}
+
 function cfgGerenciar(){
-  $("#cfgCorpo").innerHTML = `<section class="card"><div class="lh"><h2>Gerenciar usuários</h2><button type="button" id="uNovo">${ICON.mais} Novo usuário</button></div>
+  $("#cfgCorpo").innerHTML = `<section class="card cad-pend" id="cadPend" hidden><div class="lh"><h2>Pedidos de cadastro</h2><span class="st pend" id="cadN"></span></div>
+      <p class="hint">Pessoas que se cadastraram na tela de login. Autorize para liberar o acesso, escolhendo a unidade, o perfil e os termos, ou recuse.</p>
+      <ul class="linhas" id="cadLista"></ul></section>
+    <section class="card"><div class="lh"><h2>Gerenciar usuários</h2><button type="button" id="uNovo">${ICON.mais} Novo usuário</button></div>
     <p class="hint">Crie, edite ou apague usuários. Em editar você escolhe a unidade, o perfil e quais termos a pessoa pode gerar.</p>
     <div class="filtros"><input id="uBusca" placeholder="Buscar por nome ou usuário" aria-label="Buscar usuário"></div>
     <div id="uTabela"><p class="vazio">Carregando…</p></div></section>`;
@@ -1109,6 +1287,12 @@ function cfgGerenciar(){
   ouvirUsuarios(desenhar);
   $("#uBusca").oninput = () => desenhar("");
   $("#uNovo").onclick = () => formUsuario(null);
+  desenharPedidos();
+  $("#cadLista").onclick = e => {
+    const b = e.target.closest("[data-act]"); if (!b) return;
+    const c = pedidosCadastro.find(x => x.uid === b.closest("[data-cuid]").dataset.cuid); if (!c) return;
+    if (b.dataset.act === "autorizar") formUsuario(null, c); else recusarPedido(c);
+  };
   el.onclick = e => {
     const b = e.target.closest("[data-act]"); if (!b || b.disabled) return;
     const u = listaUsuarios.find(x => x.uid === b.closest("tr").dataset.uid); if (!u) return;
@@ -1125,29 +1309,32 @@ function dicaPerfil(p){
   const l = PERMISSOES.flatMap(g => g.itens).filter(([k]) => permPerfil(p, k)).map(x => x[1].toLowerCase());
   return l.length ? "Pode: " + l.join(", ") + ". Ajuste em Permissões." : "Sem nenhuma permissão. Ajuste em Permissões.";
 }
-/* Mesma janela para cadastrar e para editar. Termos: sem a lista, pode gerar todos (inclusive os novos). */
-function formUsuario(u){
-  const novo = !u;
-  const j = abrirJanela({titulo: novo ? "Novo usuário" : "Editar usuário", sub: novo ? "Cadastre quem vai acessar o painel." : `${u.nome} · usuário: ${u.usuario}`, classe: "jan-m", fixa: true});
-  const un = novo ? "TODAS" : u.unidade, faltaUn = un !== "TODAS" && !UNIDADES.some(x => x[0] === un);
+/* Mesma janela para cadastrar, editar e autorizar um pedido de cadastro (pedido: a pessoa já criou
+   o usuário e a senha). Termos: sem a lista, pode gerar todos (inclusive os novos). */
+function formUsuario(u, pedido = null){
+  const novo = !u && !pedido;
+  const j = abrirJanela({titulo: pedido ? "Autorizar cadastro" : novo ? "Novo usuário" : "Editar usuário", classe: "jan-m", fixa: true,
+    sub: pedido ? `${pedido.nome} · usuário: ${pedido.usuario}` : novo ? "Cadastre quem vai acessar o painel." : `${u.nome} · usuário: ${u.usuario}`, topo: pedido ? '<span class="st pend">Aguardando</span>' : ""});
+  const un = pedido ? pedido.unidade : novo ? "TODAS" : u.unidade, faltaUn = un !== "TODAS" && !UNIDADES.some(x => x[0] === un);
   const optsUn = `<option value="TODAS">Todas as unidades</option>` + UNIDADES.map(x => `<option value="${esc(x[0])}">${esc(x[0])} – ${esc(x[1])}</option>`).join("") + (faltaUn ? `<option value="${esc(un)}">${esc(un)} (unidade apagada)</option>` : "");
   const modelos = todosModelos().filter(m => !m.removido);
   j.corpo.innerHTML = `<div class="jan-form">${secaoJanela(ICON.user, "Dados de acesso", `
       <label>Nome <input id="fuNome" maxlength="80" autocomplete="off" placeholder="Ex.: Maria – Recepção Salesianos"></label>
       <label>Usuário <input id="fuUsr" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Ex.: maria.salesianos" ${novo ? "" : "disabled"}></label>
-      <small class="hint campo-dica">${novo ? "Letras minúsculas, números, ponto, traço ou _ (3 a 30)." : "O usuário de login não muda. Para trocar, apague e cadastre de novo."}</small>
+      <small class="hint campo-dica">${pedido ? "Escolhido pela pessoa no cadastro. Ela entra com ele e com a senha que criou." : novo ? "Letras minúsculas, números, ponto, traço ou _ (3 a 30)." : "O usuário de login não muda. Para trocar, apague e cadastre de novo."}</small>
       ${novo ? `<label>Senha inicial <input id="fuSenha" type="password" autocomplete="new-password" placeholder="8+ caracteres, com número e símbolo"></label>` : ""}
       <div class="grid2"><label>Unidade <select id="fuUn">${optsUn}</select></label>
         <label>Perfil <select id="fuPerf">${Object.entries(NOME_PERFIL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label></div>
       <p class="hint" id="fuPerfDica"></p>
-      ${linhaChave("Usuário ativo", "Desativado, não consegue entrar no painel.", interruptor('id="fuAtivo"', novo || u.ativo === true, "Usuário ativo"))}`)}
+      ${pedido ? "" : linhaChave("Usuário ativo", "Desativado, não consegue entrar no painel.", interruptor('id="fuAtivo"', novo || u.ativo === true, "Usuário ativo"))}`)}
     ${secaoJanela(ICON.file, "Termos que pode gerar", `
-      ${linhaChave("Todos os termos", "Inclui os termos que forem cadastrados depois.", interruptor('id="fuTodos"', novo || !u.termos, "Todos os termos"))}
-      <ul class="fu-termos" id="fuTermos">${modelos.map(m => `<li><label class="chk"><input type="checkbox" value="${esc(familiaDe(m))}" ${!novo && u.termos && u.termos[familiaDe(m)] ? "checked" : ""}><span>${esc(m.nome)}${m.ativo ? "" : " <small>(inativo)</small>"}</span></label></li>`).join("") || '<li class="vazio">Nenhum termo cadastrado.</li>'}</ul>`)}
+      ${linhaChave("Todos os termos", "Inclui os termos que forem cadastrados depois.", interruptor('id="fuTodos"', !u || !u.termos, "Todos os termos"))}
+      <ul class="fu-termos" id="fuTermos">${modelos.map(m => `<li><label class="chk"><input type="checkbox" value="${esc(familiaDe(m))}" ${u && u.termos && u.termos[familiaDe(m)] ? "checked" : ""}><span>${esc(m.nome)}${m.ativo ? "" : " <small>(inativo)</small>"}</span></label></li>`).join("") || '<li class="vazio">Nenhum termo cadastrado.</li>'}</ul>`)}
     <div class="err" id="fuErr" role="alert"></div>
-    <div class="jan-acoes"><button type="button" class="sec" data-volta>Cancelar</button><button type="button" id="fuOk">${novo ? "Cadastrar usuário" : "Salvar alterações"}</button></div></div>`;
-  $("#fuNome").value = novo ? "" : u.nome; $("#fuUsr").value = novo ? "" : u.usuario;
-  $("#fuUn").value = un; $("#fuPerf").value = novo ? "ATENDENTE" : u.perfil;
+    <div class="jan-acoes"><button type="button" class="sec" data-volta>Cancelar</button><button type="button" id="fuOk">${pedido ? ICON.ok + " Autorizar acesso" : novo ? "Cadastrar usuário" : "Salvar alterações"}</button></div></div>`;
+  const quem = pedido || u;
+  $("#fuNome").value = quem ? quem.nome : ""; $("#fuUsr").value = quem ? quem.usuario : "";
+  $("#fuUn").value = un; $("#fuPerf").value = u ? u.perfil : "ATENDENTE";
   const dica = () => { $("#fuPerfDica").textContent = dicaPerfil($("#fuPerf").value); }, todos = () => { $("#fuTermos").hidden = $("#fuTodos").checked; };
   dica(); todos();
   $("#fuPerf").onchange = dica; $("#fuTodos").onchange = todos;
@@ -1155,8 +1342,8 @@ function formUsuario(u){
   $("[data-volta]", j.corpo).onclick = j.fechar;
   $("#fuNome").focus();
   $("#fuOk").onclick = async () => {
-    const err = m => { $("#fuErr").textContent = m; }, b = $("#fuOk"), rotulo = b.textContent;
-    const nome = $("#fuNome").value.trim().slice(0, 80), unidade = $("#fuUn").value, perf = $("#fuPerf").value, ativo = $("#fuAtivo").checked;
+    const err = m => { $("#fuErr").textContent = m; }, b = $("#fuOk"), rotulo = b.innerHTML;
+    const nome = $("#fuNome").value.trim().slice(0, 80), unidade = $("#fuUn").value, perf = $("#fuPerf").value, ativo = pedido ? true : $("#fuAtivo").checked;
     if (!nome) return err("Informe o nome.");
     let termos = null;
     if (!$("#fuTodos").checked){
@@ -1165,6 +1352,20 @@ function formUsuario(u){
       termos = Object.fromEntries(l.map(k => [k, true]));
     }
     const resumo = `${unidade} · ${perf} · ${ativo ? "ativo" : "inativo"} · termos: ${termos ? Object.keys(termos).join(", ") : "todos"}`;
+    if (pedido){   // a conta já existe: cria o registro do usuário e fecha o pedido, numa gravação só
+      err(""); b.disabled = true; b.textContent = "Autorizando…";
+      try {
+        const l = (await db.ref(chaveLogin(pedido.usuario)).once("value")).val();
+        if (l && l.uid !== pedido.uid){ err("Este nome de usuário já está em uso por outra pessoa. Recuse este pedido."); b.disabled = false; b.innerHTML = rotulo; return; }
+        const reg = {nome, usuario: pedido.usuario, email: pedido.email, unidade, perfil: perf, ativo: true, versao: pedido.versao || 1}; if (termos) reg.termos = termos;
+        const up = {["usuarios/" + pedido.uid]: reg, ["cadastros/" + pedido.uid + "/situacao"]: "APROVADO", ["cadastros/" + pedido.uid + "/decisao"]: {em: TS(), por: perfil.nome, uid: usuarioFb.uid}};
+        if (!l) up[chaveLogin(pedido.usuario)] = {email: pedido.email, uid: pedido.uid};
+        await db.ref().update(up);
+        auditar("USUARIO_SALVO", {}, `cadastro autorizado: ${pedido.usuario} · ${resumo}`);
+        toast("Acesso de " + pedido.usuario + " liberado"); j.fechar();
+      } catch(e){ err("Não foi possível autorizar: " + msgErro(e)); b.disabled = false; b.innerHTML = rotulo; }
+      return;
+    }
     if (novo){
       const usuario = normUsuario($("#fuUsr").value), senha = $("#fuSenha").value;
       if (!usuarioValido(usuario)) return err("Usuário inválido. Use 3 a 30 letras minúsculas, números, ponto, traço ou _.");
@@ -1172,12 +1373,12 @@ function formUsuario(u){
       err(""); b.disabled = true; b.textContent = "Cadastrando…";
       try {
         if ((await db.ref(chaveLogin(usuario)).once("value")).exists()) throw {code: "auth/email-already-in-use"};
-        const versao = proximaVersao(usuario), uid = await criarContaAuth(usuario, versao, senha), email = emailInterno(usuario, versao);
+        const {uid, versao, email} = await criarContaAuth(usuario, proximaVersao(usuario), senha);
         const reg = {nome, usuario, email, unidade, perfil: perf, ativo, versao}; if (termos) reg.termos = termos;
         await db.ref().update({["usuarios/" + uid]: reg, [chaveLogin(usuario)]: {email, uid}});
         auditar("USUARIO_SALVO", {}, `novo: ${usuario} · ${resumo}`);
         toast("Usuário " + usuario + " cadastrado"); j.fechar();
-      } catch(e){ err(/email-already-in-use/.test(e && e.code || "") ? "Já existe um usuário com esse nome. Escolha outro." : erroAuth(e)); b.disabled = false; b.textContent = rotulo; }
+      } catch(e){ err(/email-already-in-use/.test(e && e.code || "") ? "Já existe um usuário com esse nome. Escolha outro." : erroAuth(e)); b.disabled = false; b.innerHTML = rotulo; }
       return;
     }
     err(""); b.disabled = true; b.textContent = "Salvando…";

@@ -48,7 +48,7 @@
     "logins": {
       "$usuario": {
         ".read": true,
-        ".write": "(auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS') || (auth != null && !root.child('usuarios').exists() && newData.child('uid').val() === auth.uid)",
+        ".write": "(auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS') || (auth != null && !root.child('usuarios').exists() && newData.child('uid').val() === auth.uid) || (auth != null && !data.exists() && newData.child('uid').val() === auth.uid && newData.child('email').val() === auth.token.email && !root.child('usuarios/' + auth.uid).exists() && !root.child('cadastros/' + auth.uid).exists() && newData.parent().parent().child('cadastros/' + auth.uid + '/situacao').val() === 'PENDENTE' && newData.parent().parent().child('cadastros/' + auth.uid + '/usuario').val().replace('.', ',') === $usuario)",
         ".validate": "$usuario.matches(/^[a-z0-9,_-]{3,30}$/) && newData.hasChildren(['email', 'uid'])",
         "email": {
           ".validate": "newData.isString() && newData.val().endsWith('@termos.laboratoriolamic.com.br')"
@@ -61,6 +61,45 @@
           ".validate": "newData.hasChildren(['n']) && ((newData.child('n').val() === 5 && newData.child('ate').val() >= now + 1740000 && newData.child('ate').val() <= now + 1860000) || (newData.child('n').val() !== 5 && !newData.hasChild('ate')))",
           "n": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 5" },
           "ate": { ".validate": "newData.isNumber()" },
+          "$outro": { ".validate": false }
+        },
+        "$outro": {
+          ".validate": false
+        }
+      }
+    },
+    "cadastros": {
+      ".read": "(auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS')",
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "(auth != null && auth.uid === $uid && !data.exists() && !root.child('usuarios/' + $uid).exists() && root.child('config/configurado').val() === true && newData.child('situacao').val() === 'PENDENTE' && newData.child('email').val() === auth.token.email) || ((auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS') && $uid !== auth.uid && data.child('situacao').val() === 'PENDENTE' && (newData.child('situacao').val() === 'RECUSADO' || (newData.child('situacao').val() === 'APROVADO' && newData.parent().parent().child('usuarios/' + $uid + '/ativo').val() === true)))",
+        ".validate": "newData.hasChildren(['nome', 'usuario', 'email', 'versao', 'unidade', 'em', 'situacao'])",
+        "nome": {
+          ".validate": "newData.isString() && newData.val().length >= 3 && newData.val().length <= 80 && (!data.exists() || newData.val() === data.val())"
+        },
+        "usuario": {
+          ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9._-]{3,30}$/) && (!data.exists() || newData.val() === data.val())"
+        },
+        "email": {
+          ".validate": "newData.isString() && newData.val().length <= 120 && newData.val().endsWith('@termos.laboratoriolamic.com.br') && (newData.val().beginsWith(newData.parent().child('usuario').val() + '@') || newData.val().beginsWith(newData.parent().child('usuario').val() + '+')) && (!data.exists() || newData.val() === data.val())"
+        },
+        "versao": {
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 999 && (!data.exists() || newData.val() === data.val())"
+        },
+        "unidade": {
+          ".validate": "newData.isString() && newData.val().matches(/^[0-9]{2}$/) && (!data.exists() || newData.val() === data.val())"
+        },
+        "em": {
+          ".validate": "(!data.exists() && newData.val() === now) || (data.exists() && newData.val() === data.val())"
+        },
+        "situacao": {
+          ".validate": "newData.val() === 'PENDENTE' || newData.val() === 'APROVADO' || newData.val() === 'RECUSADO'"
+        },
+        "decisao": {
+          ".validate": "!data.exists() && newData.hasChildren(['em', 'por', 'uid']) && newData.parent().child('situacao').val() !== 'PENDENTE'",
+          "em": { ".validate": "newData.val() === now" },
+          "por": { ".validate": "newData.isString() && newData.val().length <= 80" },
+          "uid": { ".validate": "newData.val() === auth.uid" },
           "$outro": { ".validate": false }
         },
         "$outro": {
@@ -90,7 +129,7 @@
         "$outro": { ".validate": false }
       },
       "unidades": {
-        ".read": "auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true",
+        ".read": true,
         "$codigo": {
           ".write": "(auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS')",
           ".validate": "$codigo.matches(/^[0-9]{2}$/) && newData.hasChildren(['nome', 'ativa'])",
