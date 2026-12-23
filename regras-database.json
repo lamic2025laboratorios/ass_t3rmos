@@ -72,8 +72,8 @@
       ".read": "(auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS')",
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
-        ".write": "(auth != null && auth.uid === $uid && !data.exists() && !root.child('usuarios/' + $uid).exists() && root.child('config/configurado').val() === true && newData.child('situacao').val() === 'PENDENTE' && newData.child('email').val() === auth.token.email) || ((auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS') && $uid !== auth.uid && data.child('situacao').val() === 'PENDENTE' && (newData.child('situacao').val() === 'RECUSADO' || (newData.child('situacao').val() === 'APROVADO' && newData.parent().parent().child('usuarios/' + $uid + '/ativo').val() === true)))",
-        ".validate": "newData.hasChildren(['nome', 'usuario', 'email', 'versao', 'unidade', 'em', 'situacao'])",
+        ".write": "(auth != null && auth.uid === $uid && !data.exists() && !root.child('usuarios/' + $uid).exists() && root.child('config/configurado').val() === true && newData.child('situacao').val() === 'PENDENTE' && newData.child('email').val() === auth.token.email && newData.child('aceite/versao').isString()) || ((auth != null && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS') && $uid !== auth.uid && data.child('situacao').val() === 'PENDENTE' && newData.child('aceite/versao').val() === data.child('aceite/versao').val() && newData.child('aceite/em').val() === data.child('aceite/em').val() && (newData.child('situacao').val() === 'RECUSADO' || (newData.child('situacao').val() === 'APROVADO' && newData.parent().parent().child('usuarios/' + $uid + '/ativo').val() === true)))",
+        ".validate": "newData.hasChildren(['nome', 'usuario', 'email', 'versao', 'unidade', 'em', 'situacao']) && (!data.child('aceite').exists() || newData.child('aceite').exists())",
         "nome": {
           ".validate": "newData.isString() && newData.val().length >= 3 && newData.val().length <= 80 && (!data.exists() || newData.val() === data.val())"
         },
@@ -100,6 +100,12 @@
           "em": { ".validate": "newData.val() === now" },
           "por": { ".validate": "newData.isString() && newData.val().length <= 80" },
           "uid": { ".validate": "newData.val() === auth.uid" },
+          "$outro": { ".validate": false }
+        },
+        "aceite": {
+          ".validate": "newData.hasChildren(['versao', 'em'])",
+          "versao": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 30 && (!data.exists() || newData.val() === data.val())" },
+          "em": { ".validate": "(!data.exists() && newData.val() === now) || (data.exists() && newData.val() === data.val())" },
           "$outro": { ".validate": false }
         },
         "$outro": {

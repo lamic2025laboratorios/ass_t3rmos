@@ -170,13 +170,12 @@ const IC_AU = {
   user: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>',
   login: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></svg>',
   senha: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
-  unidade: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M16 9h2a2 2 0 0 1 2 2v10M3 21h18M8 7h4M8 11h4M8 15h4"/></svg>',
   olho: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>'
 };
 /* Campo com ícone; senha ganha o olho de mostrar/esconder */
-function campoAu(id, rotulo, ic, attrs, select = false){
+function campoAu(id, rotulo, ic, attrs){
   const olho = /type="password"/.test(attrs) ? `<button type="button" class="au-olho" aria-label="Mostrar senha" aria-pressed="false">${IC_AU.olho}</button>` : "";
-  return `<label class="au-lbl" for="${id}">${rotulo}</label><div class="au-campo">${IC_AU[ic]}${select ? `<select id="${id}" ${attrs}></select>` : `<input id="${id}" ${attrs}>`}${olho}</div>`;
+  return `<label class="au-lbl" for="${id}">${rotulo}</label><div class="au-campo">${IC_AU[ic]}<input id="${id}" ${attrs}>${olho}</div>`;
 }
 function telaEntrada(conteudo){
   $("#app").innerHTML = `<main class="au"><div class="au-card">
@@ -195,11 +194,120 @@ function telaEntrada(conteudo){
     i.type = ver ? "text" : "password"; b.classList.toggle("on", ver);
     b.setAttribute("aria-pressed", String(ver)); b.setAttribute("aria-label", ver ? "Esconder senha" : "Mostrar senha");
   }; });
+  avisoCookies();
 }
 const CARREGANDO_AU = '<p class="au-carregando" role="status">Carregando…</p>';
 function telaConfig(){
   telaEntrada(`<h1 class="au-tit">Não foi possível <span>carregar</span></h1>
     <p class="au-sub">Verifique a conexão com a internet e se os scripts do Firebase estão no <b>index.html</b>. Depois recarregue a página.</p>`);
+}
+
+/* =====================================================
+   PRIVACIDADE (LGPD): Termos de uso, Política de privacidade e Cookies
+   Os três textos abrem em pop-up a partir do login, do cadastro e do aviso de cookies.
+   Ao mudar qualquer texto, troque LGPD_VERSAO: o aviso de cookies volta a aparecer para todos e
+   os aceites seguintes (cadastro e entrada) ficam registrados com a versão nova.
+   ===================================================== */
+const LGPD_VERSAO = "1.0 de 23/12/2026";
+const LGPD_CHAVE = "lamic_aviso_cookies";   // guarda só a versão do aviso já vista
+const LAMIC_ID = "LABORATORIO LAMIC LTDA, CNPJ nº 06.736.219/0001-30, com sede na R. Pe. Cícero, nº 759, Centro, CEP 63010-020, Juazeiro do Norte-CE";
+const LGPD_EMAIL = "dpo@laboratoriolamic.com.br";   // e-mail do Encarregado (DPO)
+const LGPD_CONTATO = `<ul><li>Encarregado pelo Tratamento de Dados Pessoais (DPO), nos termos do art. 41 da LGPD</li>
+  <li>E-mail: <b>${LGPD_EMAIL}</b></li><li>Telefone: +55 88 9 9987-9996</li>
+  <li>Endereço: R. Pe. Cícero, nº 759, Centro, CEP 63010-020, Juazeiro do Norte-CE</li></ul>`;
+const linkDoc = (doc, texto) => `<button type="button" class="lgpd-lk" data-doc="${doc}">${texto}</button>`;
+const DOCS_LGPD = {
+  termos: {titulo: "Termos de uso", sub: "Regras para quem usa o Sistema de Termos", secoes: () => [
+    ["O que é o sistema", `<p>O Sistema de Termos é uma ferramenta interna do ${LAMIC_ID} (“LAMIC”), usada para gerar, enviar e acompanhar a assinatura eletrônica de termos pelos pacientes. O acesso é restrito a colaboradores autorizados pela LAMIC e serve apenas às atividades de trabalho.</p>`],
+    ["Acesso pessoal", `<ul><li>O usuário e a senha são pessoais e intransferíveis. Não os compartilhe, nem com colegas.</li>
+      <li>Use uma senha que você não use em outros serviços e troque-a se suspeitar que outra pessoa a conhece.</li>
+      <li>Saia do sistema ao terminar, principalmente em computador compartilhado. A sessão também termina ao fechar o navegador e depois de ${CONFIG.INATIVIDADE_MIN} minutos sem uso.</li>
+      <li>Depois de ${LOGIN_DESAFIO} senhas erradas, o sistema pede uma verificação; depois de ${LOGIN_MAX}, o usuário fica bloqueado por ${LOGIN_BLOQUEIO_MIN} minutos.</li>
+      <li>Tudo o que for feito com o seu usuário fica registrado em seu nome.</li></ul>`],
+    ["Sigilo dos dados dos pacientes", `<ul><li>Acesse somente os dados necessários ao atendimento que está fazendo.</li>
+      <li>Envie o link de assinatura apenas ao próprio paciente ou ao seu responsável legal, pelos canais oficiais da LAMIC.</li>
+      <li>Não copie, fotografe, imprima, encaminhe nem guarde dados de pacientes fora dos sistemas da LAMIC sem necessidade de trabalho.</li>
+      <li>O dever de sigilo continua depois do fim do seu vínculo com a LAMIC.</li></ul>
+      <p>Esses cuidados decorrem do sigilo profissional, da Lei Geral de Proteção de Dados Pessoais (Lei nº 13.709/2018, LGPD) e das normas internas da LAMIC.</p>`],
+    ["Registro das ações", `<p>Para a segurança e para comprovar os atos praticados, o sistema registra as ações feitas com cada usuário, como a entrada no sistema, a geração e o cancelamento de links, o download de termos assinados e as alterações de configuração, com data, hora, usuário e unidade. A administração da LAMIC pode consultar esses registros. Os detalhes estão na ${linkDoc("privacidade", "Política de privacidade")}.</p>`],
+    ["Uso indevido", `<p>O uso em desacordo com estes termos pode levar à suspensão do acesso, sem prejuízo das medidas previstas no contrato de trabalho ou de prestação de serviços, nas normas internas e na lei.</p>`],
+    ["Incidentes", `<p>Comunique imediatamente à administração ou à equipe de TI da LAMIC qualquer suspeita de acesso indevido, de senha descoberta por outra pessoa ou de link enviado à pessoa errada. Quanto antes o aviso, menor o risco para o paciente.</p>`],
+    ["Atualizações", `<p>Versão ${LGPD_VERSAO}. Estes termos podem ser atualizados. A versão em vigor fica sempre disponível na tela de entrada, e mudanças relevantes são avisadas no sistema.</p>`]
+  ]},
+  privacidade: {titulo: "Política de privacidade", sub: "Como a LAMIC trata os dados de quem usa o Sistema de Termos", secoes: () => [
+    ["Quem é o controlador", `<p>O ${LAMIC_ID} (“LAMIC”) é o controlador dos dados pessoais tratados no Sistema de Termos. Esta política trata dos dados dos colaboradores que usam o painel. Os dados dos pacientes que assinam termos seguem o Aviso de Privacidade apresentado ao próprio paciente no momento da assinatura.</p>`],
+    ["Quais dados são tratados", `<ul><li><b>Cadastro:</b> nome, nome de usuário, unidade, perfil de acesso e um e-mail interno criado pelo sistema para o login.</li>
+      <li><b>Senha:</b> guardada pelo Firebase Authentication (Google) apenas de forma criptografada. Nem a LAMIC nem o sistema têm acesso a ela.</li>
+      <li><b>Registros de uso:</b> data, hora, usuário e unidade das ações feitas no sistema, como entrar, gerar ou cancelar links, baixar termos assinados e alterar configurações.</li>
+      <li><b>Segurança:</b> o número de senhas erradas e o horário de um eventual bloqueio temporário.</li>
+      <li><b>Pedido de cadastro:</b> os dados informados no pedido, a versão dos Termos de uso e desta política aceita no pedido, a data e a hora, e a decisão do administrador (autorizado ou recusado), com quem decidiu e quando.</li>
+      <li><b>Dados técnicos de conexão:</b> endereço IP e tipo de navegador, recebidos pelos provedores do item 5 para entregar as páginas e proteger os serviços. O sistema não grava o endereço IP dos colaboradores.</li></ul>`],
+    ["Para que os dados são usados", `<ul><li>Identificar quem acessa e liberar só o que cada perfil e cada unidade podem ver;</li>
+      <li>Analisar e autorizar os pedidos de cadastro;</li>
+      <li>Registrar e comprovar as ações feitas no sistema, inclusive em auditorias e na defesa de direitos;</li>
+      <li>Proteger o sistema contra acessos indevidos, fraudes e tentativas de adivinhar senhas;</li>
+      <li>Cumprir obrigações legais e regulatórias e atender requisições de autoridades.</li></ul>`],
+    ["Bases legais", `<ul><li>Execução do contrato de trabalho ou de prestação de serviços (art. 7º, V, da LGPD), para o cadastro e o controle de acesso;</li>
+      <li>Cumprimento de obrigação legal ou regulatória (art. 7º, II);</li>
+      <li>Exercício regular de direitos (art. 7º, VI), para guardar os registros de uso como prova;</li>
+      <li>Legítimo interesse (art. 7º, IX), para a segurança do sistema e a prevenção de fraudes, respeitadas as suas legítimas expectativas.</li></ul>
+      <p>O aceite pedido no cadastro e na entrada registra que você foi informado destas regras. Ele não é a base legal do tratamento desses dados.</p>`],
+    ["Com quem os dados são compartilhados", `<ul><li><b>Google</b>: Firebase Authentication e Realtime Database, que fazem o login e guardam o banco de dados${CONFIG.RECAPTCHA_CHAVE ? ", reCAPTCHA, que verifica que o acesso não vem de robôs," : ""} e Google Fonts, que entrega as fontes de texto das páginas;</li>
+      <li><b>GitHub</b>, que hospeda as páginas do sistema;</li>
+      <li>Autoridades públicas, quando houver obrigação legal ou ordem judicial.</li></ul>
+      <p>Os provedores atuam como operadores, sob as instruções da LAMIC. Seus servidores podem ficar fora do Brasil; essa transferência internacional segue o art. 33 da LGPD e as garantias contratuais desses provedores. A LAMIC não vende dados pessoais e não os usa para publicidade.</p>`],
+    ["Por quanto tempo os dados são guardados", `<ul><li><b>Cadastro:</b> enquanto o acesso estiver ativo. Depois que o acesso é encerrado, o registro fica inativo, para identificar o autor das ações já registradas.</li>
+      <li><b>Registros de uso e pedidos de cadastro:</b> pelo tempo necessário à segurança e à comprovação dos atos praticados, observados os prazos legais de guarda dos documentos a que se referem.</li>
+      <li><b>Senhas erradas:</b> até a próxima entrada correta ou o fim do bloqueio.</li></ul>
+      <p>Encerrados os prazos, os dados são eliminados ou anonimizados, salvo as hipóteses de conservação do art. 16 da LGPD.</p>`],
+    ["Segurança", `<p>A LAMIC adota medidas técnicas e administrativas para proteger os dados, entre elas: conexão criptografada (HTTPS), senha forte obrigatória, verificação contra robôs e bloqueio temporário após senhas erradas, sessão que termina sozinha, acesso por perfil e por unidade, regras de acesso no banco de dados e registro das ações. Em caso de incidente de segurança que possa causar risco ou dano relevante, a LAMIC comunicará os titulares afetados e a Autoridade Nacional de Proteção de Dados (ANPD), nos termos do art. 48 da LGPD.</p>`],
+    ["Cookies", `<p>O sistema usa apenas cookies e armazenamento do navegador necessários para o login, a segurança e o funcionamento. Não há cookies de publicidade nem de análise de navegação. A lista completa está em ${linkDoc("cookies", "Cookies e armazenamento")}.</p>`],
+    ["Seus direitos", `<p>Nos termos do art. 18 da LGPD, você pode pedir, gratuitamente, a confirmação de que seus dados são tratados, o acesso a eles, a correção de dados incompletos, inexatos ou desatualizados, a anonimização, o bloqueio ou a eliminação de dados desnecessários ou tratados em desconformidade com a lei, a portabilidade e a informação sobre com quem eles são compartilhados. Você também pode se opor a tratamento irregular e apresentar reclamação à ANPD. Alguns dados podem ser mantidos quando a lei exigir ou para comprovar os atos praticados no sistema.</p>`],
+    ["Encarregado e canais de contato", `<p>Para exercer seus direitos ou tirar dúvidas sobre esta política:</p>${LGPD_CONTATO}<p>As solicitações recebem número de protocolo e são respondidas nos prazos do art. 19 da LGPD.</p>`],
+    ["Atualizações", `<p>Versão ${LGPD_VERSAO}. Esta política pode ser atualizada para refletir mudanças na lei ou no sistema. A versão em vigor fica sempre disponível na tela de entrada, e mudanças relevantes são avisadas no sistema.</p>`]
+  ]},
+  cookies: {titulo: "Cookies e armazenamento", sub: "O que o Sistema de Termos guarda no seu navegador", secoes: () => [
+    ["Resumo", `<p>O Sistema de Termos <b>não usa</b> cookies de publicidade, de análise de navegação ou de rastreamento. Usa apenas cookies e armazenamento do navegador necessários para você entrar, para a segurança e para o funcionamento das telas. Por serem indispensáveis, eles se baseiam no legítimo interesse (art. 7º, IX, da LGPD) e não dependem de consentimento; o aviso de cookies existe para informar você.</p>`],
+    ["O que fica guardado", `<div class="tbw"><table class="tb lgpd-tb"><thead><tr><th>Item</th><th>Para que serve</th><th>Quanto tempo fica</th></tr></thead><tbody>
+      <tr><td>Sessão de login<small>Firebase Authentication (Google)</small></td><td>Manter você conectado enquanto usa o sistema.</td><td>Até sair ou fechar o navegador.</td></tr>
+      <tr><td>Conexão com o banco de dados<small>Firebase Realtime Database (Google)</small></td><td>Guardar dados técnicos da conexão com o servidor.</td><td>Até limpar os dados do navegador.</td></tr>
+      ${CONFIG.RECAPTCHA_CHAVE ? '<tr><td>Verificação de segurança<small>Google reCAPTCHA</small></td><td>Confirmar que o acesso vem do sistema verdadeiro, e não de robôs.</td><td>Conforme a política do Google.</td></tr>' : ""}
+      <tr><td>Senhas erradas<small>lamic_falhas_…</small></td><td>Contar senhas erradas, para pedir a verificação e bloquear tentativas em excesso.</td><td>Até fechar o navegador.</td></tr>
+      <tr><td>Controle da entrada<small>lamic_login_novo, lamic_trocar_senha</small></td><td>Registrar a entrada no sistema e pedir a troca de uma senha fraca.</td><td>Até fechar o navegador.</td></tr>
+      <tr><td>Menu lateral<small>lamic_sb_recolhida</small></td><td>Lembrar se você deixou o menu recolhido.</td><td>Até limpar os dados do navegador.</td></tr>
+      <tr><td>Aviso de cookies<small>lamic_aviso_cookies</small></td><td>Lembrar que você já viu este aviso.</td><td>Até limpar os dados do navegador ou o aviso mudar.</td></tr>
+    </tbody></table></div>`],
+    ["Nada de dados de pacientes", `<p>Nenhum desses itens guarda dados de pacientes. Eles ficam apenas no banco de dados do sistema, protegido por login e por regras de acesso.</p>`],
+    ["Serviços de terceiros", `<p>As fontes de texto das páginas vêm do Google Fonts. Para isso, o navegador informa ao Google o endereço IP e o tipo de navegador, sem gravar cookies. As páginas são hospedadas pelo GitHub, que recebe os mesmos dados técnicos para entregá-las.</p>`],
+    ["Como controlar", `<p>Você pode apagar ou bloquear cookies e dados de sites nas configurações do navegador. Se bloquear o armazenamento do navegador, não será possível entrar no sistema, porque a sessão de login depende dele.</p>`],
+    ["Dúvidas e atualizações", `<p>Versão ${LGPD_VERSAO}. Dúvidas: <b>${LGPD_EMAIL}</b>. Veja também a ${linkDoc("privacidade", "Política de privacidade")} e os ${linkDoc("termos", "Termos de uso")}.</p>`]
+  ]}
+};
+function abrirDocLgpd(qual){
+  const d = DOCS_LGPD[qual]; if (!d) return;
+  const j = abrirJanela({id: "janLgpd", titulo: d.titulo, sub: d.sub, classe: "jan-cad jan-lgpd"});
+  if (!perfil) j.d.classList.add("modal-entrada");
+  j.corpo.innerHTML = `<div class="lgpd-doc">${d.secoes().map(([t, c], i) => secaoJanela("", `${i + 1}. ${t}`, c)).join("")}</div>
+    <div class="jan-acoes"><button type="button" data-volta>Fechar</button></div>`;
+  $("[data-volta]", j.corpo).onclick = j.fechar;
+}
+/* Os links para os textos ficam no login, no cadastro, no aviso de cookies e dentro dos próprios textos */
+document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest("[data-doc]");
+  if (!b) return;
+  e.preventDefault();   // dentro da caixa do cadastro, abrir o texto não marca a caixa
+  abrirDocLgpd(b.dataset.doc);
+});
+/* Aviso de cookies: aparece nas telas de entrada até a pessoa clicar em "Entendi" (de novo se a versão mudar) */
+function avisoCookies(){
+  let visto = false; try { visto = localStorage.getItem(LGPD_CHAVE) === LGPD_VERSAO; } catch(e){}
+  if (visto || $("#avisoCookies")) return;
+  const a = document.createElement("section");
+  a.id = "avisoCookies"; a.className = "lgpd-aviso"; a.setAttribute("aria-label", "Aviso de cookies");
+  a.innerHTML = `<p><b>Cookies e privacidade.</b> Este sistema usa apenas cookies e armazenamento do navegador necessários para o login, a segurança e o funcionamento. Não usamos cookies de publicidade nem de análise de navegação.</p>
+    <div class="lgpd-aviso-bt"><button type="button" class="sec" data-doc="cookies">Saiba mais</button><button type="button" id="cookiesOk">Entendi</button></div>`;
+  document.body.appendChild(a);
+  $("#cookiesOk").onclick = () => { try { localStorage.setItem(LGPD_CHAVE, LGPD_VERSAO); } catch(e){} a.remove(); };
 }
 
 /* =====================================================
@@ -274,7 +382,8 @@ async function telaLogin(){
     <p class="au-msg erro" id="err" role="alert">${esc(msgLogin)}</p>
     <button id="entrar" class="au-btn">Entrar</button>
   </form>
-  <p class="au-troca">Não tem cadastro? <button type="button" class="au-link" id="irCadastro">Cadastre-se</button></p>`);
+  <p class="au-troca">Não tem cadastro? <button type="button" class="au-link" id="irCadastro">Cadastre-se</button></p>
+  <p class="au-lgpd" id="lgpdLogin">Ao entrar, você concorda com os <button type="button" class="au-link" data-doc="termos">Termos de uso</button> e declara estar ciente da <button type="button" class="au-link" data-doc="privacidade">Política de privacidade</button> e do <button type="button" class="au-link" data-doc="cookies">uso de cookies</button>.</p>`);
   msgLogin = "";
   $("#irCadastro").onclick = telaCadastro;
   const mostrarDesafio = sim => { const novo = sim && $("#desafio").hidden; $("#desafio").hidden = !sim; if (novo) novoDesafio(); };
@@ -318,31 +427,33 @@ async function telaLogin(){
   $("#lg").focus();
 }
 
-/* Cadastro pela tela de login: a pessoa cria o próprio usuário e a senha (que nunca passa pelo banco).
+/* Cadastro pela tela de login: abre num pop-up branco por cima do login, no mesmo desenho das
+   outras janelas do sistema. A pessoa cria o próprio usuário e a senha (que nunca passa pelo banco).
    O pedido fica em cadastros/{uid} até o administrador geral autorizar ou recusar em
    Configurações → Usuários → Gerenciar. O nome de usuário já fica reservado em logins/. */
 async function telaCadastro(){
   msgLogin = "";
-  telaEntrada(`<h1 class="au-tit">Criar <span>cadastro</span></h1>
-  <p class="au-sub">Preencha seus dados. O administrador do sistema confere e libera o seu acesso.</p>
-  <form class="au-form" id="fCad" novalidate>
-    ${campoAu("cNome", "Nome completo", "user", 'maxlength="80" autocomplete="name" placeholder="Seu nome completo"')}
-    ${campoAu("cUsr", "Usuário", "login", 'maxlength="30" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ex.: maria.souza"')}
-    <p class="au-dica">É com ele que você vai entrar. Letras minúsculas, números, ponto, traço ou _ (3 a 30).</p>
-    ${campoAu("cUn", "Unidade onde trabalha", "unidade", "", true)}
-    <div class="au-2col"><div>${campoAu("cSen", "Senha", "senha", 'type="password" autocomplete="new-password" placeholder="Crie a senha"')}</div>
-      <div>${campoAu("cSen2", "Confirmar", "senha", 'type="password" autocomplete="new-password" placeholder="Repita a senha"')}</div></div>
-    <p class="au-dica">8 caracteres ou mais, com pelo menos 1 número e 1 símbolo (ex.: ! @ # $ %).</p>
-    <p class="au-msg erro" id="err" role="alert"></p>
-    <button id="cEnviar" class="au-btn">Enviar cadastro</button>
-  </form>
-  <p class="au-troca">Já tem cadastro? <button type="button" class="au-link" id="irLogin">Entrar</button></p>`);
-  $("#cUn").innerHTML = '<option value="">Carregando…</option>';
-  $("#irLogin").onclick = telaLogin;
+  const j = abrirJanela({id: "janCadastro", titulo: "Criar cadastro", sub: "Preencha seus dados. O administrador do sistema confere e libera o seu acesso.", classe: "jan-cad", fixa: true});
+  j.d.classList.add("modal-entrada");
+  j.corpo.innerHTML = `<form class="jan-form" id="fCad" novalidate>
+    ${secaoJanela(ICON.user, "Seus dados", `
+      <label>Nome completo <input id="cNome" maxlength="80" autocomplete="name" placeholder="Seu nome completo"></label>
+      <label>Usuário <input id="cUsr" maxlength="30" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ex.: maria.souza"></label>
+      <small class="hint campo-dica">É com ele que você vai entrar. Letras minúsculas, números, ponto, traço ou _ (3 a 30).</small>
+      <label>Unidade onde trabalha <select id="cUn"><option value="">Carregando…</option></select></label>`)}
+    ${secaoJanela(ICON.cadeado, "Senha de acesso", `
+      <div class="grid2"><label>Senha <input id="cSen" type="password" autocomplete="new-password" placeholder="Crie a senha"></label>
+        <label>Confirmar senha <input id="cSen2" type="password" autocomplete="new-password" placeholder="Repita a senha"></label></div>
+      <small class="hint campo-dica">8 caracteres ou mais, com pelo menos 1 número e 1 símbolo (ex.: ! @ # $ %).</small>`)}
+    <label class="chk lgpd-chk"><input type="checkbox" id="cAceite"><span>Li e concordo com os ${linkDoc("termos", "Termos de uso")} e declaro estar ciente da ${linkDoc("privacidade", "Política de privacidade")} e do ${linkDoc("cookies", "uso de cookies")}.</span></label>
+    <div class="err" id="cErr" role="alert"></div>
+    <div class="jan-acoes"><button type="button" class="sec" data-volta>Cancelar</button><button id="cEnviar">Enviar cadastro</button></div>
+  </form>`;
+  $("[data-volta]", j.corpo).onclick = j.fechar;
   $("#cUsr").oninput = e => { e.target.value = normUsuario(e.target.value).replace(/\s/g, ""); };
   $("#fCad").onsubmit = async ev => {
     ev.preventDefault();
-    const b = $("#cEnviar"), err = m => { $("#err").textContent = m; };
+    const b = $("#cEnviar"), err = m => { $("#cErr").textContent = m; };
     if (b.disabled) return;
     const nome = $("#cNome").value.trim().replace(/\s+/g, " ").slice(0, 80), usuario = normUsuario($("#cUsr").value), unidade = $("#cUn").value, senha = $("#cSen").value;
     if (nome.length < 3) return err("Informe seu nome completo.");
@@ -350,6 +461,7 @@ async function telaCadastro(){
     if (!unidade) return err("Escolha a unidade onde você trabalha.");
     if (!senhaForte(senha)) return err(REGRA_SENHA);
     if (senha !== $("#cSen2").value) return err("As duas senhas não são iguais.");
+    if (!$("#cAceite").checked) return err("Para enviar, marque que leu e concorda com os Termos de uso e a Política de privacidade.");
     err(""); b.disabled = true; b.textContent = "Enviando…";
     emConfiguracao = true;   // a conta nova entra sozinha no Firebase: a tela não deve abrir o painel
     let cred = null;
@@ -357,13 +469,14 @@ async function telaCadastro(){
       if ((await db.ref(chaveLogin(usuario)).once("value")).exists()) throw {code: "auth/email-already-in-use"};
       const c = await contaLivre(auth, usuario, 1, senha); cred = c.cred;
       await db.ref().update({
-        ["cadastros/" + cred.user.uid]: {nome, usuario, email: c.email, versao: c.versao, unidade, em: TS(), situacao: "PENDENTE"},
+        ["cadastros/" + cred.user.uid]: {nome, usuario, email: c.email, versao: c.versao, unidade, em: TS(), situacao: "PENDENTE",
+          aceite: {versao: LGPD_VERSAO, em: TS()}},   // prova de que a pessoa leu os Termos de uso e a Política de privacidade
         [chaveLogin(usuario)]: {email: c.email, uid: cred.user.uid}
       });
       cred = null;
       await auth.signOut();
       emConfiguracao = false;
-      telaCadastroEnviado(nome, usuario);
+      cadastroEnviado(j, nome, usuario);
     } catch(e){
       if (cred && cred.user){ try { await cred.user.delete(); } catch(_){ try { await auth.signOut(); } catch(__){} } }   // conta criada sem o pedido: desfaz
       emConfiguracao = false;
@@ -375,19 +488,20 @@ async function telaCadastro(){
   $("#cNome").focus();
   let uns = UNIDADES_PADRAO.map(x => [x[0], x[1], true]);   // os nomes das unidades são públicos
   try { const v = (await db.ref("config/unidades").once("value")).val(); if (v) uns = Object.keys(v).sort().map(k => [k, v[k].nome, v[k].ativa !== false]); } catch(e){}
-  if (!$("#cUn")) return;   // saiu da tela enquanto carregava
+  if (!j.d.isConnected || !$("#cUn")) return;   // fechou o pop-up enquanto carregava
   $("#cUn").innerHTML = `<option value="">Escolha a unidade</option>` + uns.filter(x => x[2]).map(x => `<option value="${esc(x[0])}">${esc(x[0])} – ${esc(x[1])}</option>`).join("");
 }
-function telaCadastroEnviado(nome, usuario){
-  telaEntrada(`<section id="cadOk">
-    <span class="au-ok-ic" aria-hidden="true">${ICON.ok}</span>
-    <h1 class="au-tit">Cadastro <span>enviado</span></h1>
-    <p class="au-sub">Obrigado, <b id="cadNome"></b>. Seu pedido foi para o administrador do sistema.</p>
-    <p class="au-sub">Quando ele autorizar, entre com o usuário <b id="cadUsr"></b> e a senha que você criou.</p>
-    <button type="button" class="au-btn" id="cadVoltar">Voltar para o login</button>
-  </section>`);
+/* Pedido gravado: o mesmo pop-up mostra a confirmação; fechar volta ao login que está atrás */
+function cadastroEnviado(j, nome, usuario){
+  if (!j.d.isConnected) return toast("Cadastro enviado. Aguarde a autorização do administrador.");
+  $("h2", j.d).textContent = "Cadastro enviado"; j.subtitulo("Seu pedido foi para o administrador do sistema.");
+  j.corpo.innerHTML = `<section id="cadOk" class="cad-ok">
+    <span class="cad-ok-ic" aria-hidden="true">${ICON.ok}</span>
+    <p class="jan-txt">Obrigado, <b id="cadNome"></b>. Quando o administrador autorizar, entre com o usuário <b id="cadUsr"></b> e a senha que você criou.</p>
+    <div class="jan-acoes"><button type="button" id="cadVoltar">Voltar para o login</button></div>
+  </section>`;
   $("#cadNome").textContent = nome.split(" ")[0]; $("#cadUsr").textContent = usuario;
-  $("#cadVoltar").onclick = telaLogin; $("#cadVoltar").focus();
+  $("#cadVoltar").onclick = j.fechar; $("#cadVoltar").focus();
 }
 /* Quem entrou mas ainda não tem usuário liberado: diz em que pé está o pedido */
 async function situacaoDoCadastro(uid){
@@ -455,14 +569,14 @@ async function aoMudarLogin(u){
       if (p && p.ativo === true && !p.substituido && !p.apagado) perfil = p;
       else { msgLogin = p ? "Seu usuário não tem acesso liberado ao painel. Fale com o administrador." : await situacaoDoCadastro(u.uid); await auth.signOut(); return; }
       let novo = false; try { novo = sessionStorage.getItem("lamic_login_novo") === "1"; sessionStorage.removeItem("lamic_login_novo"); } catch(e){}
-      if (novo){ auditar("LOGIN"); db.ref(chaveLogin(p.usuario) + "/falhas").set({n: 0}).catch(() => {}); }   // zera as tentativas erradas
+      if (novo){ auditar("LOGIN", {}, `Ciente dos Termos de uso, da Política de privacidade e do uso de cookies (versão ${LGPD_VERSAO})`); db.ref(chaveLogin(p.usuario) + "/falhas").set({n: 0}).catch(() => {}); }   // zera as tentativas erradas
       await ouvirConfig();
       if (usuarioFb !== u) return;   // saiu enquanto carregava
       ouvirPerfil(u); ouvirCadastros();
     } catch(e){ msgLogin = "Não foi possível carregar seu perfil: " + msgErro(e); await auth.signOut(); return; }
   }
   authPronto = true;
-  if (!u && $("#fCad, #cadOk")) return;   // quem está se cadastrando continua na tela do cadastro
+  if (!u && $("#fCad, #cadOk")) return;   // quem está se cadastrando continua com o pop-up do cadastro aberto
   rota();
   let trocar = false; try { trocar = sessionStorage.getItem("lamic_trocar_senha") === "1"; } catch(e){}
   if (u && perfil && trocar) abrirTrocaSenha(true);

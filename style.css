@@ -676,14 +676,14 @@ body:has(.au) header.top{display:none}
 .au::before{content:"";position:absolute;inset:0;pointer-events:none;
   background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);
   background-size:56px 56px;-webkit-mask-image:radial-gradient(ellipse at 50% 40%,#000 30%,transparent 80%);mask-image:radial-gradient(ellipse at 50% 40%,#000 30%,transparent 80%)}
-.au-card{position:relative;width:min(860px,100%);min-height:560px;display:grid;grid-template-columns:420px 1fr;border-radius:28px;overflow:hidden;
+.au-card{position:relative;width:min(860px,100%);min-height:480px;display:grid;grid-template-columns:420px 1fr;border-radius:28px;overflow:hidden;
   border:1px solid rgba(148,173,214,.22);box-shadow:0 40px 90px -20px rgba(0,0,0,.65),0 0 0 1px rgba(255,255,255,.02) inset}
 .au-esq{display:flex;flex-direction:column;padding:44px 48px 36px;background:linear-gradient(160deg,#152b52 0%,#0f2244 55%,#0c1c3a 100%)}
 .au-dir{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px;padding:40px 28px;background:#fff}
 .au-logo{width:min(230px,70%);height:auto}
 .au-marcas{width:min(400px,100%);height:auto}
 .au-marca b{display:block;font-family:"Rajdhani","Inter",sans-serif;font-size:36px;font-weight:700;line-height:1.1;letter-spacing:.01em;color:#fff}
-.au-linha{height:1px;margin:30px 0 34px;border:0;background:linear-gradient(90deg,transparent,rgba(79,141,232,.55),transparent)}
+.au-linha{height:1px;margin:26px 0 28px;border:0;background:linear-gradient(90deg,transparent,rgba(79,141,232,.55),transparent)}
 .au-corpo{flex:1;display:flex;flex-direction:column;justify-content:center}
 .au-oculto{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 .au-tit{margin:0;font-family:"Rajdhani","Inter",sans-serif;font-size:32px;font-weight:700;line-height:1.15;letter-spacing:.005em;color:#fff}
@@ -695,11 +695,9 @@ body:has(.au) header.top{display:none}
 .au .au-lbl{display:block;margin:0 0 8px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#c4cfe3}
 .au-campo{position:relative;display:flex;align-items:center;margin-bottom:18px}
 .au-campo>svg{position:absolute;left:14px;width:17px;height:17px;fill:none;stroke:#8193b3;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
-.au .au-campo :is(input,select){width:100%;height:46px;margin:0;padding:0 42px 0 40px;border:1px solid rgba(148,173,214,.22);border-radius:12px;background:#0b1630;color:#fff;font:500 14px "Inter",sans-serif;outline:none;transition:border-color .15s,box-shadow .15s}
-.au .au-campo select{-webkit-appearance:none;appearance:none;cursor:pointer;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238193b3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center;background-size:16px}
-.au .au-campo select option{background:#0b1630;color:#fff}
+.au .au-campo input{width:100%;height:46px;margin:0;padding:0 42px 0 40px;border:1px solid rgba(148,173,214,.22);border-radius:12px;background:#0b1630;color:#fff;font:500 14px "Inter",sans-serif;outline:none;transition:border-color .15s,box-shadow .15s}
 .au .au-campo input::placeholder{color:#7486a6;font-weight:400}
-.au .au-campo :is(input,select):focus{border-color:#4f8de8;box-shadow:0 0 0 3px rgba(79,141,232,.22);outline:none}
+.au .au-campo input:focus{border-color:#4f8de8;box-shadow:0 0 0 3px rgba(79,141,232,.22);outline:none}
 .au .au-campo input:-webkit-autofill{-webkit-text-fill-color:#fff;caret-color:#fff;box-shadow:0 0 0 1000px #0b1630 inset;transition:background-color 9999s}
 .au .au-olho{position:absolute;right:8px;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:8px;background:none;cursor:pointer}
 .au .au-olho:hover{background:rgba(255,255,255,.06)}
@@ -721,8 +719,6 @@ body:has(.au) header.top{display:none}
 .au .au-link:hover{background:none;color:#7fb0ff;text-decoration:underline;text-underline-offset:3px}
 .au .au-link:focus-visible{outline:2px solid #4f8de8;outline-offset:2px}
 .au-carregando{margin:0;font-size:14px;color:#b8c5dc}
-.au-ok-ic{display:flex;align-items:center;justify-content:center;width:52px;height:52px;margin:0 0 18px;border-radius:50%;background:rgba(126,226,168,.14);color:#7ee2a8}
-.au-ok-ic .svg{width:26px;height:26px}
 /* Verificação "não sou um robô" no fundo escuro */
 .au .desafio{margin:0 0 16px;padding:12px;border:1px solid rgba(148,173,214,.22);border-radius:12px;background:rgba(11,22,48,.7)}
 .au .desafio p{margin:0 0 8px;font-size:13px;color:#b8c5dc}
@@ -741,5 +737,43 @@ body:has(.au) header.top{display:none}
   .au-marca b{font-size:30px}
   .au-linha{margin:20px 0 24px}
 }
-@media (max-width:768px){.au .au-campo :is(input,select),.au .desafio input{font-size:16px}}
+@media (max-width:768px){.au .au-campo input,.au .desafio input{font-size:16px}}
 @media (max-width:420px){.au-2col{grid-template-columns:1fr;gap:0}.au-tit{font-size:28px}}
+
+/* Cadastro em pop-up por cima da tela de login: mesmo desenho das janelas do sistema,
+   corpo branco e fundo um pouco translúcido (o login aparece desfocado atrás) */
+.modal.modal-entrada{background:rgba(7,18,38,.55);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+.modal-c.jan.jan-cad{max-width:540px}
+.modal-c.jan.jan-cad .jan-corpo{background:#fff}
+.cad-ok{padding:6px 4px 2px;text-align:center}
+.cad-ok-ic{display:inline-flex;align-items:center;justify-content:center;width:56px;height:56px;margin:0 0 14px;border-radius:50%;background:var(--okbg);color:var(--ok)}
+.cad-ok-ic .svg{width:28px;height:28px}
+.cad-ok .jan-txt{margin:0 auto 18px;max-width:400px}
+.cad-ok .jan-acoes{justify-content:center}
+@media (max-width:768px){.modal-c.jan.jan-cad :is(input,select){font-size:16px}}
+
+/* Privacidade (LGPD): aviso no login, caixa de aceite no cadastro, aviso de cookies e textos em pop-up */
+.au-lgpd{margin:14px 0 0;font-size:12px;line-height:1.55;text-align:center;color:#8fa1c2}
+/* Um botão não quebra o texto junto com a frase: cada link fica inteiro numa linha (nowrap) e
+   desce para a linha seguinte quando não cabe, em vez de se espremer e sobrepor o texto. */
+.au-lgpd .au-link{padding:0;font-size:inherit;font-weight:600;line-height:inherit;white-space:nowrap;vertical-align:baseline}
+button.lgpd-lk,.jan button.lgpd-lk:not(.ic){display:inline;padding:0;border-radius:4px;background:none;color:var(--blue);font:inherit;font-weight:600;white-space:nowrap;vertical-align:baseline;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+button.lgpd-lk:hover,.jan button.lgpd-lk:not(.ic):hover{background:none;color:var(--navy)}
+button.lgpd-lk:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.jan .lgpd-chk{margin:4px 0 6px;padding:12px 14px;border:1px solid #e3e6ef;border-radius:12px;background:#FAFBFE;font-size:13.5px;line-height:1.5}
+.jan .lgpd-chk input{width:20px;height:20px;padding:0}
+.modal-c.jan.jan-lgpd{max-width:720px}
+.lgpd-doc .jan-sec-c{font-size:14px;line-height:1.6;color:var(--ink)}
+.lgpd-doc .jan-sec-c p{margin:0 0 10px}
+.lgpd-doc .jan-sec-c ul{margin:0 0 10px;padding-left:20px}
+.lgpd-doc .jan-sec-c li{margin:0 0 6px}
+.lgpd-doc .jan-sec-c>:last-child{margin-bottom:0}
+.lgpd-tb td{vertical-align:top;font-size:13px}
+.lgpd-tb td small{display:block;margin-top:2px;font-size:11.5px;color:var(--mut);overflow-wrap:anywhere}
+.modal-entrada+.modal-entrada{background:rgba(7,18,38,.3)}
+.lgpd-aviso{position:fixed;left:50%;bottom:16px;z-index:150;display:flex;align-items:center;gap:16px;width:min(760px,calc(100% - 24px));padding:14px 16px 14px 18px;transform:translateX(-50%);border:1px solid #DFE6F5;border-radius:14px;background:#fff;box-shadow:0 18px 50px -10px rgba(0,0,0,.45);font-family:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif}
+.lgpd-aviso p{flex:1;margin:0;font-size:13px;line-height:1.5;color:var(--ink)}
+.lgpd-aviso b{color:var(--navy)}
+.lgpd-aviso-bt{display:flex;flex:none;gap:8px}
+.lgpd-aviso button{padding:9px 16px;border-radius:10px;font-size:13.5px}
+@media (max-width:600px){.lgpd-aviso{flex-direction:column;align-items:stretch;gap:10px;bottom:8px}.lgpd-aviso-bt button{flex:1}}
