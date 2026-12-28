@@ -532,7 +532,7 @@ small.bloco{display:block;margin-top:2px}
 .u-av.supervisora{background:linear-gradient(135deg,#8B5CF6,#6D28D9)}
 .u-av.atendente{background:linear-gradient(135deg,#14B8A6,#0E7490)}
 .u-nome{max-width:100%;font-size:14.5px;font-weight:700;line-height:1.25;color:#0f1730;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.u-login{font-size:12.5px;color:#5c6478}
+.u-login{max-width:100%;font-size:12.5px;color:#5c6478;overflow-wrap:anywhere}   /* e-mail longo quebra a linha dentro do cartão */
 .u-un{font-size:12.5px;color:#333d52}
 .u-tags{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin-top:8px}
 .u-tags .st,.pf{padding:4px 10px;font-size:11.5px}
@@ -736,6 +736,10 @@ body:has(.au) header.top{display:none}
 .au-msg{margin:-4px 0 12px;font-size:13px;font-weight:600;line-height:1.45}
 .au-msg:empty{display:none}
 .au-msg.erro{color:#ff9b9b}
+.au-msg.ok{color:#86e3b0}
+/* "Esqueci a senha": link pequeno à direita, logo abaixo do campo de senha */
+.au-esqueci{margin:-10px 0 16px;text-align:right}
+.au .au-esqueci .au-link{font-size:12.5px;font-weight:600}
 .au .au-btn{width:100%;height:48px;margin-top:4px;padding:0 16px;border:0;border-radius:12px;background:linear-gradient(180deg,#2c6be0,#1f58c7);color:#fff;font:700 15px "Inter",sans-serif;box-shadow:0 10px 28px -8px rgba(37,99,214,.75);cursor:pointer;transition:filter .15s,transform .05s}
 .au .au-btn:hover{background:linear-gradient(180deg,#2c6be0,#1f58c7);filter:brightness(1.08)}
 .au .au-btn:active{transform:translateY(1px)}

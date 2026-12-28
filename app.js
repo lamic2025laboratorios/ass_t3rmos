@@ -5,6 +5,7 @@
 "use strict";
 
 let usuarioFb = null, perfil = null, authPronto = false, msgLogin = "";
+let okLogin = false, emailLogin = "";   // aviso verde (senha nova, e-mail confirmado) e e-mail já preenchido no login
 const ehAdmin = () => perfil && perfil.perfil === "ADMIN";
 const ehAdminGeral = () => ehAdmin() && perfil.unidade === "TODAS";
 const NOME_PERFIL = {ADMIN: "Administrador", SUPERVISORA: "Supervisora", ATENDENTE: "Atendente"};
@@ -151,6 +152,7 @@ function rota(){
   if (h.startsWith("#assinar=")) return location.replace(linkDo(h.slice(9)));   // links antigos
   cabecalho();
   if (!firebaseOk) return telaConfig();
+  if (acaoEmail){ if (!acaoEmail.aberta) telaAcaoEmail(); return; }   // link do e-mail (senha nova ou confirmação): vem antes do login
   if (!authPronto){ telaEntrada(CARREGANDO_AU); return; }
   if (!usuarioFb || !perfil) return telaLogin();
   const aba = h.slice(1).split("/")[0];
@@ -178,6 +180,7 @@ function cabecalho(){
 const IC_AU = {
   user: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>',
   login: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></svg>',
+  mail: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>',
   senha: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
   olho: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>'
 };
@@ -218,7 +221,7 @@ function telaConfig(){
    Ao mudar qualquer texto, troque LGPD_VERSAO: o aviso de cookies volta a aparecer para todos e
    os aceites seguintes (cadastro e entrada) ficam registrados com a versão nova.
    ===================================================== */
-const LGPD_VERSAO = "1.0 de 23/12/2026";
+const LGPD_VERSAO = "1.1 de 28/12/2026";
 const LGPD_CHAVE = "lamic_aviso_cookies";   // guarda só a versão do aviso já vista
 const LAMIC_ID = "LABORATORIO LAMIC LTDA, CNPJ nº 06.736.219/0001-30, com sede na R. Pe. Cícero, nº 759, Centro, CEP 63010-020, Juazeiro do Norte-CE";
 const LGPD_EMAIL = "dpo@laboratoriolamic.com.br";   // e-mail do Encarregado (DPO)
@@ -229,8 +232,9 @@ const linkDoc = (doc, texto) => `<button type="button" class="lgpd-lk" data-doc=
 const DOCS_LGPD = {
   termos: {titulo: "Termos de uso", sub: "Regras para quem usa o Sistema de Termos", secoes: () => [
     ["O que é o sistema", `<p>O Sistema de Termos é uma ferramenta interna do ${LAMIC_ID} (“LAMIC”), usada para gerar, enviar e acompanhar a assinatura eletrônica de termos pelos pacientes. O acesso é restrito a colaboradores autorizados pela LAMIC e serve apenas às atividades de trabalho.</p>`],
-    ["Acesso pessoal", `<ul><li>O usuário e a senha são pessoais e intransferíveis. Não os compartilhe, nem com colegas.</li>
+    ["Acesso pessoal", `<ul><li>O acesso é feito com o seu e-mail e a sua senha, que são pessoais e intransferíveis. Não os compartilhe, nem com colegas.</li>
       <li>Use uma senha que você não use em outros serviços e troque-a se suspeitar que outra pessoa a conhece.</li>
+      <li>Cadastre um e-mail que só você usa: é nele que chegam o link de confirmação do cadastro e o link para criar uma senha nova. Se não pediu um desses links, ignore o e-mail e avise a equipe de TI.</li>
       <li>Saia do sistema ao terminar, principalmente em computador compartilhado. A sessão também termina ao fechar o navegador e depois de ${CONFIG.INATIVIDADE_MIN} minutos sem uso.</li>
       <li>Depois de ${LOGIN_DESAFIO} senhas erradas, o sistema pede uma verificação; depois de ${LOGIN_MAX}, o usuário fica bloqueado por ${LOGIN_BLOQUEIO_MIN} minutos.</li>
       <li>Tudo o que for feito com o seu usuário fica registrado em seu nome.</li></ul>`],
@@ -246,7 +250,7 @@ const DOCS_LGPD = {
   ]},
   privacidade: {titulo: "Política de privacidade", sub: "Como a LAMIC trata os dados de quem usa o Sistema de Termos", secoes: () => [
     ["Quem é o controlador", `<p>O ${LAMIC_ID} (“LAMIC”) é o controlador dos dados pessoais tratados no Sistema de Termos. Esta política trata dos dados dos colaboradores que usam o painel. Os dados dos pacientes que assinam termos seguem o Aviso de Privacidade apresentado ao próprio paciente no momento da assinatura.</p>`],
-    ["Quais dados são tratados", `<ul><li><b>Cadastro:</b> nome, nome de usuário, unidade, perfil de acesso e um e-mail interno criado pelo sistema para o login.</li>
+    ["Quais dados são tratados", `<ul><li><b>Cadastro:</b> nome, e-mail, unidade e perfil de acesso. O e-mail serve para entrar no sistema e para receber o link de confirmação do cadastro e o link para criar uma senha nova.</li>
       <li><b>Senha:</b> guardada pelo Firebase Authentication (Google) apenas de forma criptografada. Nem a LAMIC nem o sistema têm acesso a ela.</li>
       <li><b>Registros de uso:</b> data, hora, usuário e unidade das ações feitas no sistema, como entrar, gerar ou cancelar links, baixar termos assinados e alterar configurações.</li>
       <li><b>Segurança:</b> o número de senhas erradas e o horário de um eventual bloqueio temporário.</li>
@@ -262,7 +266,7 @@ const DOCS_LGPD = {
       <li>Exercício regular de direitos (art. 7º, VI), para guardar os registros de uso como prova;</li>
       <li>Legítimo interesse (art. 7º, IX), para a segurança do sistema e a prevenção de fraudes, respeitadas as suas legítimas expectativas.</li></ul>
       <p>O aceite pedido no cadastro e na entrada registra que você foi informado destas regras. Ele não é a base legal do tratamento desses dados.</p>`],
-    ["Com quem os dados são compartilhados", `<ul><li><b>Google</b>: Firebase Authentication e Realtime Database, que fazem o login e guardam o banco de dados${CONFIG.RECAPTCHA_CHAVE ? ", reCAPTCHA, que verifica que o acesso não vem de robôs," : ""} e Google Fonts, que entrega as fontes de texto das páginas;</li>
+    ["Com quem os dados são compartilhados", `<ul><li><b>Google</b>: Firebase Authentication e Realtime Database, que fazem o login, enviam os e-mails de confirmação e de senha nova e guardam o banco de dados${CONFIG.RECAPTCHA_CHAVE ? ", reCAPTCHA, que verifica que o acesso não vem de robôs," : ""} e Google Fonts, que entrega as fontes de texto das páginas;</li>
       <li><b>GitHub</b>, que hospeda as páginas do sistema;</li>
       <li>Autoridades públicas, quando houver obrigação legal ou ordem judicial.</li></ul>
       <p>Os provedores atuam como operadores, sob as instruções da LAMIC. Seus servidores podem ficar fora do Brasil; essa transferência internacional segue o art. 33 da LGPD e as garantias contratuais desses provedores. A LAMIC não vende dados pessoais e não os usa para publicidade.</p>`],
@@ -321,24 +325,29 @@ function avisoCookies(){
 }
 
 /* =====================================================
-   LOGIN POR USUÁRIO E SENHA
-   O Firebase só entra por e-mail; cada usuário ganha um e-mail interno
-   (usuario@termos.laboratoriolamic.com.br), que ninguém precisa conhecer.
-   O nó público logins/{usuario} diz qual é o e-mail interno atual.
+   LOGIN POR E-MAIL E SENHA (Firebase Authentication)
+   Cada pessoa entra com o próprio e-mail. O Firebase manda para esse e-mail o link de
+   confirmação do cadastro e o link para criar uma senha nova ("Esqueci a senha" e o botão
+   do administrador em Usuários). Os dois links abrem esta mesma página (telaAcaoEmail).
+   O nó público logins/{e-mail, com "," no lugar de "."} guarda o uid e as senhas erradas.
    ===================================================== */
-const DOMINIO_LOGIN = "termos.laboratoriolamic.com.br";
-const emailInterno = (usuario, versao) => `${usuario}${versao > 1 ? "+" + versao : ""}@${DOMINIO_LOGIN}`;
-const normUsuario = s => String(s || "").trim().toLowerCase();
-const usuarioValido = u => /^[a-z0-9._-]{3,30}$/.test(u);
-const chaveLogin = u => "logins/" + u.replace(/\./g, ",");   // o banco não aceita "." no nome do nó
+const normEmail = s => String(s || "").trim().toLowerCase();
+const emailValido = e => e.length <= 120 && /^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(e);
+const chaveLogin = email => "logins/" + normEmail(email).replace(/\./g, ",");   // o banco não aceita "." no nome do nó
+const MSG_EMAIL = "E-mail inválido. Confira se está escrito certo (ex.: maria.souza@gmail.com).";
 let emConfiguracao = false;
 
 function erroAuth(e){
   const c = e && e.code || "";
-  if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(c)) return "Usuário ou senha incorretos.";
-  if (/too-many-requests/.test(c)) return "Muitas tentativas. Aguarde alguns minutos e tente de novo.";
+  if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(c)) return "E-mail ou senha incorretos.";
+  if (/too-many-requests/.test(c)) return "Muitas tentativas seguidas. Aguarde alguns minutos e tente de novo.";
   if (/weak-password|password-does-not-meet/.test(c)) return REGRA_SENHA;
-  if (/email-already-in-use/.test(c)) return "Este usuário já existe.";
+  if (/email-already-in-use/.test(c)) return "Já existe um cadastro com este e-mail.";
+  if (/invalid-email|missing-email/.test(c)) return MSG_EMAIL;
+  if (/expired-action-code/.test(c)) return "Este link venceu. Peça um link novo.";
+  if (/invalid-action-code/.test(c)) return "Este link já foi usado ou não é válido. Peça um link novo.";
+  if (/user-disabled/.test(c)) return "Esta conta está desativada. Fale com o administrador do sistema.";
+  if (/unauthorized-continue-uri|unauthorized-domain/.test(c)) return "Este endereço do sistema não está autorizado no Firebase. Avise a equipe de TI.";
   if (/requires-recent-login/.test(c)) return "Por segurança, saia e entre de novo antes de trocar a senha.";
   if (/network/.test(c)) return "Sem conexão com a internet.";
   return "Não foi possível concluir (" + (c || (e && e.message)) + ").";
@@ -348,13 +357,14 @@ function erroAuth(e){
 const REGRA_SENHA = "A senha precisa ter pelo menos 8 caracteres, com pelo menos 1 número e 1 caractere especial (ex.: ! @ # $ %).";
 const senhaForte = s => String(s).length >= 8 && /\d/.test(s) && /[^A-Za-z0-9]/.test(s);
 
-/* Tentativas de login: 3 erros pedem a verificação; 5 erros bloqueiam o usuário por 30 minutos.
-   A contagem fica no banco (vale em qualquer computador). Para um usuário que não existe, conta só
-   neste navegador, para a tela se comportar igual e não revelar quais usuários existem. */
+/* Tentativas de login: 3 erros pedem a verificação; 5 erros bloqueiam o e-mail por 30 minutos
+   (ou até a pessoa criar uma senha nova pelo link do e-mail). A contagem fica no banco (vale em
+   qualquer computador). Para um e-mail sem cadastro, conta só neste navegador, para a tela se
+   comportar igual e não revelar quem tem cadastro. */
 const LOGIN_DESAFIO = 3, LOGIN_MAX = 5, LOGIN_BLOQUEIO_MIN = 30;
 const chaveFalha = u => "lamic_falhas_" + u;
 function falhasLocais(u){ try { return JSON.parse(sessionStorage.getItem(chaveFalha(u))) || {n: 0}; } catch(e){ return {n: 0}; } }
-function lerFalhas(u, l){ const a = (l && l.falhas) || {n: 0}, b = falhasLocais(u), f = (a.n || 0) >= (b.n || 0) ? a : b; return {n: f.n || 0, ate: f.ate || 0}; }
+function lerFalhas(u, l){ const f = l && l.uid ? (l.falhas || {n: 0}) : falhasLocais(u); return {n: f.n || 0, ate: f.ate || 0}; }   // com cadastro, vale a do banco
 async function gravarFalhas(u, l, f){
   try { if (f.n) sessionStorage.setItem(chaveFalha(u), JSON.stringify(f)); else sessionStorage.removeItem(chaveFalha(u)); } catch(e){}
   if (l && l.uid) await db.ref(chaveLogin(u) + "/falhas").set(f).catch(e => registrarErro("tentativas de login", e));
@@ -383,68 +393,243 @@ async function telaLogin(){
   if (!configurado) return telaPrimeiroAcesso();
   telaEntrada(`<h1 class="au-oculto">Entrar no Sistema de Termos</h1>
   <form class="au-form" id="fLogin" novalidate>
-    ${campoAu("lg", "Usuário", "user", 'autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Seu usuário"')}
+    ${campoAu("lg", "E-mail", "mail", 'type="email" autocomplete="username" autocapitalize="none" spellcheck="false" inputmode="email" placeholder="Seu e-mail"')}
     ${campoAu("pw", "Senha", "senha", 'type="password" autocomplete="current-password" placeholder="Sua senha"')}
+    <p class="au-esqueci"><button type="button" class="au-link" id="irEsqueci">Esqueci a senha</button></p>
     <div class="desafio" id="desafio" hidden>
       <p>Confirme que você não é um robô: digite o código abaixo.</p>
       <div class="des-linha"><canvas id="desCv" width="170" height="52" role="img" aria-label="Código de verificação em imagem"></canvas><button type="button" class="ic" id="desNovo" title="Trocar o código" aria-label="Trocar o código">${ICON.ref}</button></div>
       <input id="desIn" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Código de verificação">
     </div>
-    <p class="au-msg erro" id="err" role="alert">${esc(msgLogin)}</p>
+    <p class="au-msg ${okLogin ? "ok" : "erro"}" id="err" role="alert">${esc(msgLogin)}</p>
     <button id="entrar" class="au-btn">Entrar</button>
   </form>
   <p class="au-troca">Não tem cadastro? <button type="button" class="au-link" id="irCadastro">Cadastre-se</button></p>
   <p class="au-lgpd" id="lgpdLogin">Ao entrar, você concorda com os <button type="button" class="au-link" data-doc="termos">Termos de uso</button> e declara estar ciente da <button type="button" class="au-link" data-doc="privacidade">Política de privacidade</button> e do <button type="button" class="au-link" data-doc="cookies">uso de cookies</button>.</p>
   ${comRecaptcha() ? `<p class="au-lgpd rc-login">${AVISO_RECAPTCHA}</p>` : ""}`);
-  msgLogin = "";
-  $("#irCadastro").onclick = telaCadastro;
+  // o aviso (senha nova, e-mail confirmado, sessão encerrada) fica até a pessoa agir: a tela pode ser redesenhada antes disso
+  const limparAviso = () => { msgLogin = ""; okLogin = false; };
+  if (emailLogin) $("#lg").value = emailLogin;
+  $("#irCadastro").onclick = () => { limparAviso(); telaCadastro(); };
+  $("#irEsqueci").onclick = () => { limparAviso(); telaEsqueci(normEmail($("#lg").value)); };
   const mostrarDesafio = sim => { const novo = sim && $("#desafio").hidden; $("#desafio").hidden = !sim; if (novo) novoDesafio(); };
   $("#desNovo").onclick = novoDesafio;
-  $("#lg").onchange = async () => {   // ao escolher o usuário, já mostra a verificação se ele estiver com 3 erros
-    const u = normUsuario($("#lg").value); if (!usuarioValido(u)) return;
-    try { const l = (await db.ref(chaveLogin(u)).once("value")).val(); mostrarDesafio(lerFalhas(u, l).n >= LOGIN_DESAFIO); } catch(e){}
+  $("#lg").onchange = async () => {   // ao escolher o e-mail, já mostra a verificação se ele estiver com 3 erros
+    const em = normEmail($("#lg").value); if (!emailValido(em)) return;
+    try { const l = (await db.ref(chaveLogin(em)).once("value")).val(); mostrarDesafio(lerFalhas(em, l).n >= LOGIN_DESAFIO); } catch(e){}
   };
+  if (emailLogin) $("#lg").onchange();   // e-mail já preenchido (voltou do link): a verificação já aparece, se for o caso
   $("#fLogin").onsubmit = async ev => {
     ev.preventDefault();
-    const b = $("#entrar"), err = $("#err"), usuario = normUsuario($("#lg").value), senha = $("#pw").value;
+    const b = $("#entrar"), err = $("#err"), email = normEmail($("#lg").value), senha = $("#pw").value;
     if (b.disabled) return;
-    err.textContent = "";
-    if (!usuario || !senha){ err.textContent = "Informe usuário e senha."; return; }
+    limparAviso(); err.className = "au-msg erro"; err.textContent = "";
+    if (!email || !senha){ err.textContent = "Informe o e-mail e a senha."; return; }
+    if (!emailValido(email)){ err.textContent = MSG_EMAIL; return; }
+    emailLogin = email;
     b.disabled = true; b.textContent = "Entrando…";
-    let l = null, f = {n: 0};
+    let l = null, f = {n: 0}, liberado = false;
+    try { liberado = sessionStorage.getItem(CHAVE_SENHA_NOVA) === email; if (liberado) sessionStorage.removeItem(CHAVE_SENHA_NOVA); } catch(e){}
     try {
-      l = usuarioValido(usuario) ? (await db.ref(chaveLogin(usuario)).once("value")).val() : null;
-      f = lerFalhas(usuario, l);
-      if (f.ate && f.ate > agoraServidor()) throw {bloqueio: f.ate};
-      if (f.ate){ f = {n: 0}; await gravarFalhas(usuario, l, f); }   // o bloqueio de 30 minutos já passou
+      l = (await db.ref(chaveLogin(email)).once("value")).val();
+      f = lerFalhas(email, l);
+      // acabou de criar a senha nova: 1 tentativa mesmo com o bloqueio (com a senha certa, o login zera a contagem)
+      if (f.ate && f.ate > agoraServidor() && !liberado) throw {bloqueio: f.ate};
+      liberado = liberado && f.ate > agoraServidor();
+      if (f.ate && !liberado){ f = {n: 0}; await gravarFalhas(email, l, f); }   // o bloqueio de 30 minutos já passou
       if (f.n >= LOGIN_DESAFIO && !desafioOk()){ mostrarDesafio(true); throw {robo: true}; }
-      if (!l || !l.email) throw {code: "auth/invalid-credential"};
+      if (!l || !l.uid) throw {code: "auth/invalid-credential"};
       try { sessionStorage.setItem("lamic_login_novo", "1"); if (senhaForte(senha)) sessionStorage.removeItem("lamic_trocar_senha"); else sessionStorage.setItem("lamic_trocar_senha", "1"); } catch(e){}
       mostrarCarga("Entrando no sistema…", false);   // fecha quando o painel abrir (telaPainel)
-      await auth.signInWithEmailAndPassword(l.email, senha);
-      try { sessionStorage.removeItem(chaveFalha(usuario)); } catch(e){}
+      await auth.signInWithEmailAndPassword(email, senha);
+      try { sessionStorage.removeItem(chaveFalha(email)); } catch(e){}
     } catch(e){
       fimCarga();
-      if (e && e.bloqueio) err.textContent = `Usuário bloqueado por excesso de tentativas. Tente de novo em ${minutosAte(e.bloqueio)} minuto${minutosAte(e.bloqueio) > 1 ? "s" : ""}.`;
+      if (e && e.bloqueio) err.textContent = `Este e-mail está bloqueado por excesso de tentativas. Tente de novo em ${minutosAte(e.bloqueio)} minuto${minutosAte(e.bloqueio) > 1 ? "s" : ""} ou crie uma senha nova em “Esqueci a senha”.`;
       else if (e && e.robo) err.textContent = $("#desIn").value ? "Código de verificação incorreto. Tente o novo código." : "Digite o código de verificação.";
       else if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(e && e.code || "")){
         const n = f.n + 1, novo = n >= LOGIN_MAX ? {n: LOGIN_MAX, ate: Math.round(agoraServidor()) + LOGIN_BLOQUEIO_MIN * 60000} : {n};
-        await gravarFalhas(usuario, l, novo);
-        err.textContent = n >= LOGIN_MAX ? `Usuário ou senha incorretos. Por segurança, este usuário ficou bloqueado por ${LOGIN_BLOQUEIO_MIN} minutos.`
-          : `Usuário ou senha incorretos. ${LOGIN_MAX - n === 1 ? "Resta 1 tentativa" : `Restam ${LOGIN_MAX - n} tentativas`} antes do bloqueio de ${LOGIN_BLOQUEIO_MIN} minutos.`;
+        if (!liberado) await gravarFalhas(email, l, novo);   // ainda bloqueado no banco: o bloqueio continua como estava
+        err.textContent = n >= LOGIN_MAX ? `E-mail ou senha incorretos. Por segurança, este e-mail ficou bloqueado por ${LOGIN_BLOQUEIO_MIN} minutos. Para liberar agora, crie uma senha nova em “Esqueci a senha”.`
+          : `E-mail ou senha incorretos. ${LOGIN_MAX - n === 1 ? "Resta 1 tentativa" : `Restam ${LOGIN_MAX - n} tentativas`} antes do bloqueio de ${LOGIN_BLOQUEIO_MIN} minutos.`;
         $("#pw").value = "";
       } else err.textContent = erroAuth(e);
       if (e && e.robo) novoDesafio(); else if (!$("#desafio").hidden || f.n + 1 >= LOGIN_DESAFIO) { mostrarDesafio(true); novoDesafio(); }
       b.disabled = false; b.textContent = "Entrar";
     }
   };
-  $("#lg").focus();
+  (emailLogin ? $("#pw") : $("#lg")).focus();
+}
+
+/* Esqueci a senha: o Firebase manda para o e-mail o link para criar a senha nova (ver "LINKS DO E-MAIL").
+   A resposta é a mesma para e-mail com ou sem cadastro, para não revelar quem tem cadastro. */
+function telaEsqueci(email = ""){
+  fimCarga();
+  telaEntrada(`<h1 class="au-tit">Esqueceu a <span>senha?</span></h1>
+  <p class="au-sub">Digite o e-mail do seu cadastro. Vamos enviar um link para você criar uma senha nova.</p>
+  <form class="au-form" id="fEsqueci" novalidate>
+    ${campoAu("esEmail", "E-mail", "mail", 'type="email" autocomplete="username" autocapitalize="none" spellcheck="false" inputmode="email" placeholder="Seu e-mail"')}
+    <p class="au-msg erro" id="esMsg" role="alert"></p>
+    <button id="esEnviar" class="au-btn">Enviar link</button>
+  </form>
+  <p class="au-troca"><button type="button" class="au-link" id="esVoltar">Voltar para o login</button></p>`);
+  $("#esEmail").value = email;
+  $("#esVoltar").onclick = () => { const em = normEmail($("#esEmail").value); if (em) emailLogin = em; telaLogin(); };
+  $("#fEsqueci").onsubmit = async ev => {
+    ev.preventDefault();
+    const b = $("#esEnviar"), m = $("#esMsg"), em = normEmail($("#esEmail").value);
+    if (b.disabled) return;
+    m.className = "au-msg erro";
+    if (!emailValido(em)){ m.textContent = MSG_EMAIL; return; }
+    m.textContent = ""; b.disabled = true; b.textContent = "Enviando…"; mostrarCarga("Enviando o link…");
+    try {
+      try { await enviarLinkSenha(em); }
+      catch(e){ if (!/user-not-found/.test(e && e.code || "")) throw e; }   // sem cadastro: mesma resposta
+      emailLogin = em;
+      m.className = "au-msg ok";
+      m.textContent = "Pronto! Se este e-mail tiver cadastro, enviamos um link para criar uma senha nova. O link vale por 1 hora. Veja também a caixa de spam.";
+      b.textContent = "Link enviado";
+      setTimeout(() => { if (b.isConnected){ b.disabled = false; b.textContent = "Enviar de novo"; } }, 30000);   // evita vários e-mails seguidos
+    } catch(e){ m.textContent = erroAuth(e); b.disabled = false; b.textContent = "Enviar link"; }
+    finally { fimCarga(); }
+  };
+  $("#esEmail").focus();
+}
+/* Link para criar uma senha nova, enviado pelo Firebase ao e-mail (vale 1 hora; a senha atual continua valendo até a pessoa criar a nova) */
+const enviarLinkSenha = email => { auth.languageCode = "pt-BR"; return auth.sendPasswordResetEmail(email, linkDeVolta("senha=nova", email)); };
+/* Link "Confirme seu e-mail" (cadastro, primeiro acesso e login com o e-mail ainda sem confirmar) */
+const enviarConfirmacao = u => { auth.languageCode = "pt-BR"; return u.sendEmailVerification(linkDeVolta("email=confirmado", u.email)); };
+/* Endereço do botão "Continuar" da página do Firebase: volta para o login deste sistema, com o e-mail */
+const linkDeVolta = (q, email) => ({url: location.origin + location.pathname.replace(/[^/]*$/, "") + "?" + q + "&e=" + encodeURIComponent(normEmail(email))});
+const MSG_CONFIRMADO = "E-mail confirmado! Entre com o seu e-mail e a senha. Se o cadastro ainda aguarda o administrador, você consegue entrar assim que ele autorizar.";
+const CHAVE_SENHA_NOVA = "lamic_senha_nova";   // e-mail que acabou de criar a senha nova: libera 1 tentativa mesmo com o bloqueio
+
+/* =====================================================
+   LINKS DO E-MAIL: "Crie sua senha nova" e "Confirme seu e-mail"
+   Hoje o link do e-mail abre a página do Firebase: a pessoa cria a senha (ou confirma o e-mail) lá
+   e o botão "Continuar" volta para cá com ?senha=nova&e=… ou ?email=confirmado&e=… (linkDeVolta).
+   Se a URL de ação do Firebase apontar para esta página, o link chega aqui com ?mode=resetPassword
+   ou ?mode=verifyEmail e o código (oobCode), e as telas são as deste sistema.
+   O endereço é limpo na hora, para o código não ficar no histórico. Ao terminar, volta para o login.
+   ===================================================== */
+let acaoEmail = (() => {
+  try {
+    const q = new URLSearchParams(location.search), modo = q.get("mode"), codigo = q.get("oobCode");
+    const volta = q.get("senha") === "nova" ? "voltouSenha" : q.get("email") === "confirmado" ? "voltouEmail" : "";
+    if (!(modo && codigo) && !volta) return null;
+    history.replaceState(null, "", location.pathname + location.hash);
+    if (volta){ const e = normEmail(q.get("e")); return {modo: volta, email: emailValido(e) ? e : "", aberta: false}; }
+    return {modo, codigo, aberta: false};
+  } catch(e){ return null; }
+})();
+/* A senha nova é criada numa aba nova (a do link do e-mail): a aba que ficou no login ou no
+   "Esqueci a senha" volta sozinha para o login, já com o aviso e sem o bloqueio de tentativas. */
+let canalSenha = null;
+try { canalSenha = new BroadcastChannel("lamic_senha_nova"); } catch(e){}
+if (canalSenha) canalSenha.onmessage = ev => {
+  const em = normEmail(ev.data && ev.data.email);
+  try { sessionStorage.removeItem(chaveFalha(em)); if (em) sessionStorage.setItem(CHAVE_SENHA_NOVA, em); } catch(e){}
+  if ((usuarioFb && perfil) || acaoEmail || !$("#fEsqueci, #fLogin")) return;
+  emailLogin = em; msgLogin = "Senha nova criada. Entre com ela."; okLogin = true; telaLogin();
+};
+async function telaAcaoEmail(){
+  const a = acaoEmail; a.aberta = true;
+  if (a.modo === "voltouSenha"){   // voltou da página do Firebase depois de criar a senha nova
+    try { if (a.email){ sessionStorage.removeItem(chaveFalha(a.email)); sessionStorage.setItem(CHAVE_SENHA_NOVA, a.email); } } catch(e){}
+    try { if (canalSenha && a.email) canalSenha.postMessage({email: a.email}); } catch(e){}
+    return voltarAoLogin(a.email, "Senha nova criada. Entre com ela.", true);
+  }
+  if (a.modo === "voltouEmail") return voltarAoLogin(a.email, MSG_CONFIRMADO, true);
+  telaEntrada(CARREGANDO_AU);
+  if (a.modo === "resetPassword"){
+    let email = "";
+    try { email = normEmail(await auth.verifyPasswordResetCode(a.codigo)); }
+    catch(e){ return linkInvalido(e, true); }
+    return telaSenhaNova(a.codigo, email);
+  }
+  if (a.modo === "verifyEmail"){
+    try {
+      const info = await auth.checkActionCode(a.codigo);
+      await auth.applyActionCode(a.codigo);
+      return voltarAoLogin(normEmail(info && info.data && info.data.email), MSG_CONFIRMADO, true);
+    } catch(e){ return linkInvalido(e, false); }
+  }
+  linkInvalido(null, false);
+}
+function telaSenhaNova(codigo, email){
+  fimCarga();
+  telaEntrada(`<h1 class="au-tit">Crie sua <span>senha nova</span></h1>
+  <p class="au-sub">Para a conta <b id="snEmail"></b>. Depois de salvar, você volta para o login.</p>
+  <form class="au-form" id="fSenhaNova" novalidate>
+    <input type="email" class="au-oculto" id="snUser" autocomplete="username" tabindex="-1" aria-hidden="true">
+    ${campoAu("snSen", "Senha nova", "senha", 'type="password" autocomplete="new-password" placeholder="Crie a senha"')}
+    ${campoAu("snSen2", "Confirmar a senha", "senha", 'type="password" autocomplete="new-password" placeholder="Repita a senha"')}
+    <p class="au-dica">8 caracteres ou mais, com pelo menos 1 número e 1 símbolo (ex.: ! @ # $ %).</p>
+    <p class="au-msg erro" id="snErr" role="alert"></p>
+    <button id="snOk" class="au-btn">Salvar senha nova</button>
+  </form>
+  <p class="au-troca"><button type="button" class="au-link" id="snVoltar">Voltar para o login</button></p>`);
+  $("#snEmail").textContent = email; $("#snUser").value = email;
+  $("#snVoltar").onclick = () => voltarAoLogin(email);
+  $("#fSenhaNova").onsubmit = async ev => {
+    ev.preventDefault();
+    const b = $("#snOk"), err = m => { $("#snErr").textContent = m; }, s = $("#snSen").value;
+    if (b.disabled) return;
+    if (!senhaForte(s)) return err(REGRA_SENHA);
+    if (s !== $("#snSen2").value) return err("As duas senhas não são iguais.");
+    err(""); b.disabled = true; b.textContent = "Salvando…"; mostrarCarga("Salvando a senha nova…", false);   // fecha quando o login aparecer
+    try { await auth.confirmPasswordReset(codigo, s); }
+    catch(e){
+      fimCarga();
+      if (/expired-action-code|invalid-action-code/.test(e && e.code || "")) return linkInvalido(e, true);
+      err(erroAuth(e)); b.disabled = false; b.textContent = "Salvar senha nova"; return;
+    }
+    await destravarLogin(email, s);
+    try { if (canalSenha) canalSenha.postMessage({email}); } catch(e){}
+    voltarAoLogin(email, "Senha nova criada. Entre com ela.", true);
+  };
+  $("#snSen").focus();
+}
+/* Depois da senha nova: entra e sai na hora, sem abrir o painel, só para zerar as senhas erradas
+   (o bloqueio de 30 minutos acaba junto). Se não der, a contagem zera no próximo login certo. */
+async function destravarLogin(email, senha){
+  try { sessionStorage.removeItem(chaveFalha(email)); } catch(e){}
+  emConfiguracao = true;
+  try {
+    await auth.signInWithEmailAndPassword(email, senha);
+    await db.ref(chaveLogin(email) + "/falhas").set({n: 0}).catch(() => {});
+  } catch(e){}
+  try { await auth.signOut(); } catch(e){}
+  emConfiguracao = false;
+}
+function linkInvalido(e, senha){
+  fimCarga();
+  const c = e && e.code || "";
+  const motivo = /network/.test(c) ? "Sem conexão com a internet. Confira a conexão e abra o link do e-mail de novo."
+    : /expired-action-code/.test(c) ? "Este link venceu."
+    : /user-disabled|user-not-found/.test(c) ? "A conta deste link não está mais ativa. Fale com o administrador do sistema."
+    : "Este link já foi usado ou não é válido.";
+  telaEntrada(`<h1 class="au-tit">Link <span>inválido</span></h1>
+  <p class="au-sub" id="liMotivo"></p>
+  <div class="au-form"><button type="button" class="au-btn" id="liPrincipal">${senha ? "Pedir um link novo" : "Ir para o login"}</button></div>
+  ${senha ? '<p class="au-troca"><button type="button" class="au-link" id="liLogin">Voltar para o login</button></p>' : ""}`);
+  $("#liMotivo").textContent = motivo + " " + (senha ? "Peça um link novo em “Esqueci a senha”: ele vale por 1 hora e só pode ser usado uma vez."
+    : "Se você já confirmou o seu e-mail, é só entrar. Se não, entre com o e-mail e a senha: o sistema manda um link novo.");
+  $("#liPrincipal").onclick = senha ? () => { acaoEmail = null; telaEsqueci(); } : () => voltarAoLogin("");
+  if (senha) $("#liLogin").onclick = () => voltarAoLogin("");
+}
+function voltarAoLogin(email, texto = "", ok = false){
+  acaoEmail = null;
+  if (email) emailLogin = email;
+  msgLogin = texto; okLogin = ok;
+  rota();
 }
 
 /* Cadastro pela tela de login: abre num pop-up branco por cima do login, no mesmo desenho das
-   outras janelas do sistema. A pessoa cria o próprio usuário e a senha (que nunca passa pelo banco).
+   outras janelas do sistema. A pessoa informa o e-mail e cria a senha (que nunca passa pelo banco).
+   O Firebase manda para o e-mail o link de confirmação: o painel só abre com o e-mail confirmado.
    O pedido fica em cadastros/{uid} até o administrador geral autorizar ou recusar em
-   Configurações → Usuários → Gerenciar. O nome de usuário já fica reservado em logins/. */
+   Configurações → Usuários → Gerenciar. O e-mail já fica registrado em logins/. */
 async function telaCadastro(){
   msgLogin = "";
   const j = abrirJanela({id: "janCadastro", titulo: "Criar cadastro", sub: "Preencha seus dados. O administrador do sistema confere e libera o seu acesso.", classe: "jan-cad", fixa: true});
@@ -452,8 +637,8 @@ async function telaCadastro(){
   j.corpo.innerHTML = `<form class="jan-form" id="fCad" novalidate>
     ${secaoJanela(ICON.user, "Seus dados", `
       <label>Nome completo <input id="cNome" maxlength="80" autocomplete="name" placeholder="Seu nome completo"></label>
-      <label>Usuário <input id="cUsr" maxlength="30" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ex.: maria.souza"></label>
-      <small class="hint campo-dica">É com ele que você vai entrar. Letras minúsculas, números, ponto, traço ou _ (3 a 30).</small>
+      <label>E-mail <input id="cEmail" type="email" maxlength="120" autocomplete="username" autocapitalize="none" spellcheck="false" inputmode="email" placeholder="Ex.: maria.souza@gmail.com"></label>
+      <small class="hint campo-dica">É com ele que você vai entrar. Use um e-mail só seu: vamos mandar para ele um link para confirmar o cadastro.</small>
       <label>Unidade onde trabalha <select id="cUn"><option value="">Carregando…</option></select></label>`)}
     ${secaoJanela(ICON.cadeado, "Senha de acesso", `
       <div class="grid2"><label>Senha <input id="cSen" type="password" autocomplete="new-password" placeholder="Crie a senha"></label>
@@ -464,14 +649,13 @@ async function telaCadastro(){
     <div class="jan-acoes"><button type="button" class="sec" data-volta>Cancelar</button><button id="cEnviar">Enviar cadastro</button></div>
   </form>`;
   $("[data-volta]", j.corpo).onclick = j.fechar;
-  $("#cUsr").oninput = e => { e.target.value = normUsuario(e.target.value).replace(/\s/g, ""); };
   $("#fCad").onsubmit = async ev => {
     ev.preventDefault();
     const b = $("#cEnviar"), err = m => { $("#cErr").textContent = m; };
     if (b.disabled) return;
-    const nome = $("#cNome").value.trim().replace(/\s+/g, " ").slice(0, 80), usuario = normUsuario($("#cUsr").value), unidade = $("#cUn").value, senha = $("#cSen").value;
+    const nome = $("#cNome").value.trim().replace(/\s+/g, " ").slice(0, 80), email = normEmail($("#cEmail").value), unidade = $("#cUn").value, senha = $("#cSen").value;
     if (nome.length < 3) return err("Informe seu nome completo.");
-    if (!usuarioValido(usuario)) return err("Usuário inválido. Use 3 a 30 letras minúsculas, números, ponto, traço ou _.");
+    if (!emailValido(email)) return err(MSG_EMAIL);
     if (!unidade) return err("Escolha a unidade onde você trabalha.");
     if (!senhaForte(senha)) return err(REGRA_SENHA);
     if (senha !== $("#cSen2").value) return err("As duas senhas não são iguais.");
@@ -480,21 +664,25 @@ async function telaCadastro(){
     emConfiguracao = true;   // a conta nova entra sozinha no Firebase: a tela não deve abrir o painel
     let cred = null;
     try {
-      if ((await db.ref(chaveLogin(usuario)).once("value")).exists()) throw {code: "auth/email-already-in-use"};
-      const c = await contaLivre(auth, usuario, 1, senha); cred = c.cred;
+      if ((await db.ref(chaveLogin(email)).once("value")).exists()) throw {code: "auth/email-already-in-use"};
+      cred = await auth.createUserWithEmailAndPassword(email, senha);
+      try { await cred.user.updateProfile({displayName: nome}); } catch(_){}   // o nome aparece no e-mail de confirmação
       await db.ref().update({
-        ["cadastros/" + cred.user.uid]: {nome, usuario, email: c.email, versao: c.versao, unidade, em: TS(), situacao: "PENDENTE",
+        ["cadastros/" + cred.user.uid]: {nome, email, unidade, em: TS(), situacao: "PENDENTE",
           aceite: {versao: LGPD_VERSAO, em: TS()}},   // prova de que a pessoa leu os Termos de uso e a Política de privacidade
-        [chaveLogin(usuario)]: {email: c.email, uid: cred.user.uid}
+        [chaveLogin(email)]: {email, uid: cred.user.uid}
       });
+      let enviado = true;
+      try { await enviarConfirmacao(cred.user); } catch(_){ enviado = false; }   // se falhar, vai de novo no primeiro login
       cred = null;
       await auth.signOut();
       emConfiguracao = false;
-      cadastroEnviado(j, nome, usuario);
+      emailLogin = email;
+      cadastroEnviado(j, nome, email, enviado);
     } catch(e){
       if (cred && cred.user){ try { await cred.user.delete(); } catch(_){ try { await auth.signOut(); } catch(__){} } }   // conta criada sem o pedido: desfaz
       emConfiguracao = false;
-      err(/email-already-in-use/.test(e && e.code || "") ? "Este usuário já existe ou já foi pedido. Escolha outro."
+      err(/email-already-in-use/.test(e && e.code || "") ? "Este e-mail já tem cadastro. Use Entrar ou, se esqueceu a senha, “Esqueci a senha”."
         : /PERMISSION_DENIED|permission/i.test(String(e && (e.code || e.message))) ? "Não foi possível enviar o cadastro. Tente de novo ou fale com o administrador." : erroAuth(e));
       b.disabled = false; b.textContent = "Enviar cadastro";
     } finally { fimCarga(); }
@@ -506,16 +694,17 @@ async function telaCadastro(){
   $("#cUn").innerHTML = `<option value="">Escolha a unidade</option>` + uns.filter(x => x[2]).map(x => `<option value="${esc(x[0])}">${esc(x[0])} – ${esc(x[1])}</option>`).join("");
 }
 /* Pedido gravado: o mesmo pop-up mostra a confirmação; fechar volta ao login que está atrás */
-function cadastroEnviado(j, nome, usuario){
-  if (!j.d.isConnected) return toast("Cadastro enviado. Aguarde a autorização do administrador.");
+function cadastroEnviado(j, nome, email, enviado){
+  if (!j.d.isConnected) return toast("Cadastro enviado. Confirme o seu e-mail e aguarde a autorização do administrador.");
   $("h2", j.d).textContent = "Cadastro enviado"; j.subtitulo("Seu pedido foi para o administrador do sistema.");
   j.corpo.innerHTML = `<section id="cadOk" class="cad-ok">
     <span class="cad-ok-ic" aria-hidden="true">${ICON.ok}</span>
-    <p class="jan-txt">Obrigado, <b id="cadNome"></b>. Quando o administrador autorizar, entre com o usuário <b id="cadUsr"></b> e a senha que você criou.</p>
+    <p class="jan-txt">Obrigado, <b id="cadNome"></b>. ${enviado ? "Enviamos um link de confirmação para" : "Vamos mandar um link de confirmação para"} <b id="cadEmail"></b>${enviado ? ": abra o seu e-mail e clique no link (veja também a caixa de spam)." : " no seu primeiro login."}</p>
+    <p class="jan-txt">Quando o administrador autorizar, entre com o seu e-mail e a senha que você criou.</p>
     <div class="jan-acoes"><button type="button" id="cadVoltar">Voltar para o login</button></div>
   </section>`;
-  $("#cadNome").textContent = nome.split(" ")[0]; $("#cadUsr").textContent = usuario;
-  $("#cadVoltar").onclick = j.fechar; $("#cadVoltar").focus();
+  $("#cadNome").textContent = nome.split(" ")[0]; $("#cadEmail").textContent = email;
+  $("#cadVoltar").onclick = () => { j.fechar(); if ($("#lg") && !$("#lg").value) $("#lg").value = email; }; $("#cadVoltar").focus();
 }
 /* Quem entrou mas ainda não tem usuário liberado: diz em que pé está o pedido */
 async function situacaoDoCadastro(uid){
@@ -531,47 +720,60 @@ function telaPrimeiroAcesso(){
   <p class="au-sub">O sistema ainda não tem usuários. Crie agora o <b>administrador</b>: ele vê todas as unidades, o Dashboard e cadastra as atendentes. Esta tela não aparece mais depois disso.</p>
   <div class="au-form">
     ${campoAu("pnome", "Seu nome", "user", 'autocomplete="name" placeholder="Ex.: Felipe Santana (TI)"')}
-    ${campoAu("pusr", "Usuário", "login", 'autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ex.: felipe"')}
-    <p class="au-dica">Letras minúsculas, números, ponto, traço ou _ (3 a 30).</p>
+    ${campoAu("pemail", "E-mail", "mail", 'type="email" autocomplete="username" autocapitalize="none" spellcheck="false" inputmode="email" placeholder="Seu e-mail"')}
+    <p class="au-dica">É com ele que você vai entrar. Vamos mandar para ele um link para confirmar que o e-mail é seu.</p>
     <div class="au-2col"><div>${campoAu("psen", "Senha", "senha", 'type="password" autocomplete="new-password" placeholder="Crie a senha"')}</div>
       <div>${campoAu("psen2", "Confirmar", "senha", 'type="password" autocomplete="new-password" placeholder="Repita a senha"')}</div></div>
     <p class="au-dica">8 caracteres ou mais, com pelo menos 1 número e 1 símbolo (ex.: ! @ # $ %).</p>
     <p class="au-msg erro" id="err" role="alert"></p>
-    <button type="button" id="pcriar" class="au-btn">Criar administrador e entrar</button>
+    <button type="button" id="pcriar" class="au-btn">Criar administrador</button>
   </div>`);
-  $("#pusr").oninput = e => { e.target.value = normUsuario(e.target.value).replace(/\s/g, ""); };
   $("#pcriar").onclick = async () => {
     const err = m => { $("#err").textContent = m; }, b = $("#pcriar");
-    const nome = $("#pnome").value.trim(), usuario = normUsuario($("#pusr").value), senha = $("#psen").value;
+    const nome = $("#pnome").value.trim().slice(0, 80), email = normEmail($("#pemail").value), senha = $("#psen").value;
     if (!nome) return err("Informe seu nome.");
-    if (!usuarioValido(usuario)) return err("Usuário inválido. Use 3 a 30 letras minúsculas, números, ponto, traço ou _.");
+    if (!emailValido(email)) return err(MSG_EMAIL);
     if (!senhaForte(senha)) return err(REGRA_SENHA);
     if (senha !== $("#psen2").value) return err("As duas senhas não são iguais.");
-    err(""); b.disabled = true; b.textContent = "Criando…"; mostrarCarga("Criando o administrador…", false);   // fecha quando o painel abrir
+    err(""); b.disabled = true; b.textContent = "Criando…"; mostrarCarga("Criando o administrador…", false);   // fecha quando o login aparecer
     emConfiguracao = true;
     let cred = null;
     try {
-      const email = emailInterno(usuario, 1);
       cred = await auth.createUserWithEmailAndPassword(email, senha);
+      try { await cred.user.updateProfile({displayName: nome}); } catch(_){}
       const uid = cred.user.uid;
       await db.ref().update({
-        ["usuarios/" + uid]: {nome: nome.slice(0, 80), usuario, email, unidade: "TODAS", perfil: "ADMIN", ativo: true, versao: 1},
-        [chaveLogin(usuario)]: {email, uid},
+        ["usuarios/" + uid]: {nome, email, unidade: "TODAS", perfil: "ADMIN", ativo: true},
+        [chaveLogin(email)]: {email, uid},
         ["config/configurado"]: true
       });
-      try { sessionStorage.setItem("lamic_login_novo", "1"); } catch(e){}
+      let enviado = true;
+      try { await enviarConfirmacao(cred.user); } catch(_){ enviado = false; }
+      cred = null;
+      await auth.signOut();
       emConfiguracao = false;
-      await aoMudarLogin(auth.currentUser);
+      voltarAoLogin(email, enviado ? `Administrador criado. Enviamos um link de confirmação para ${email}: abra o e-mail, clique no link e depois entre aqui.`
+        : "Administrador criado. Entre com o e-mail e a senha: o sistema manda o link de confirmação do e-mail.", true);
     } catch(e){
       emConfiguracao = false; fimCarga();
       if (cred && cred.user) { try { await cred.user.delete(); } catch(_){} }
-      err(/PERMISSION_DENIED|permission/i.test(String(e && (e.code || e.message))) ? "O sistema já foi configurado. Recarregue a página e entre com seu usuário." : erroAuth(e));
-      b.disabled = false; b.textContent = "Criar administrador e entrar";
+      err(/PERMISSION_DENIED|permission/i.test(String(e && (e.code || e.message))) ? "O sistema já foi configurado. Recarregue a página e entre com seu e-mail." : erroAuth(e));
+      b.disabled = false; b.textContent = "Criar administrador";
     }
   };
   $("#pnome").focus();
 }
 
+/* Entrou com o e-mail ainda sem confirmar: manda o link de confirmação de novo e sai.
+   Depois de clicar no link, é só entrar de novo. */
+async function pedirConfirmacao(u){
+  let enviado = true;
+  try { await enviarConfirmacao(u); } catch(e){ enviado = false; }   // o Firebase recusa se pedir de novo em pouco tempo
+  msgLogin = enviado ? `Falta confirmar o seu e-mail. Enviamos um link para ${u.email}: abra o e-mail, clique no link e entre de novo. Veja também a caixa de spam.`
+    : `Falta confirmar o seu e-mail. Use o link que enviamos para ${u.email} (veja também a caixa de spam). Se ele não chegou, tente entrar de novo daqui a alguns minutos.`;
+  okLogin = false; emailLogin = u.email || emailLogin;
+  await auth.signOut();
+}
 async function aoMudarLogin(u){
   if (emConfiguracao) return;
   usuarioFb = u; perfil = null; pararConfig(); pararPerfil(); pararCadastros(); abaAtual = "";
@@ -580,10 +782,11 @@ async function aoMudarLogin(u){
   if (u){
     try {
       const p = (await db.ref("usuarios/" + u.uid).once("value")).val();
+      if (!u.emailVerified){ await pedirConfirmacao(u); return; }   // o painel só abre com o e-mail confirmado
       if (p && p.ativo === true && !p.substituido && !p.apagado) perfil = p;
-      else { msgLogin = p ? "Seu usuário não tem acesso liberado ao painel. Fale com o administrador." : await situacaoDoCadastro(u.uid); await auth.signOut(); return; }
+      else { msgLogin = p ? "Seu usuário não tem acesso liberado ao painel. Fale com o administrador." : await situacaoDoCadastro(u.uid); okLogin = false; await auth.signOut(); return; }
       let novo = false; try { novo = sessionStorage.getItem("lamic_login_novo") === "1"; sessionStorage.removeItem("lamic_login_novo"); } catch(e){}
-      if (novo){ auditar("LOGIN", {}, `Ciente dos Termos de uso, da Política de privacidade e do uso de cookies (versão ${LGPD_VERSAO})`); db.ref(chaveLogin(p.usuario) + "/falhas").set({n: 0}).catch(() => {}); }   // zera as tentativas erradas
+      if (novo){ auditar("LOGIN", {}, `Ciente dos Termos de uso, da Política de privacidade e do uso de cookies (versão ${LGPD_VERSAO})`); db.ref(chaveLogin(u.email) + "/falhas").set({n: 0}).catch(() => {}); }   // zera as tentativas erradas
       await ouvirConfig();
       if (usuarioFb !== u) return;   // saiu enquanto carregava
       ouvirPerfil(u); ouvirCadastros();
@@ -619,13 +822,22 @@ function abrirTrocaSenha(obrigatoria){
     <h2 id="tsT">${obrigatoria ? "Crie uma senha nova" : "Alterar minha senha"}</h2>
     ${obrigatoria ? `<p class="hint">Sua senha atual não segue a regra de segurança. ${REGRA_SENHA}</p>` : ""}
     <label>Senha atual <input id="tsAt" type="password" autocomplete="current-password"></label>
+    ${obrigatoria ? "" : '<p class="hint"><button type="button" class="linkbtn2" id="tsLink">Não lembra a senha atual? Receber o link no e-mail</button></p>'}
     <label>Nova senha <input id="tsN1" type="password" autocomplete="new-password" placeholder="8+ caracteres, com número e símbolo"></label>
     <label>Repita a nova senha <input id="tsN2" type="password" autocomplete="new-password"></label>
     <div class="err" id="tsErr" role="alert"></div>
     <div class="row"><button id="tsOk">Salvar nova senha</button>${obrigatoria ? "" : '<button class="sec" id="tsX">Cancelar</button>'}</div></div>`;
   document.body.appendChild(d);
   const fechar = () => d.remove();
-  if (!obrigatoria){ $("#tsX").onclick = fechar; d.onclick = e => { if (e.target === d) fechar(); }; }
+  if (!obrigatoria){
+    $("#tsX").onclick = fechar; d.onclick = e => { if (e.target === d) fechar(); };
+    $("#tsLink").onclick = async () => {   // o mesmo link do "Esqueci a senha", para o e-mail de quem está logado
+      const b = $("#tsLink"), email = auth.currentUser && auth.currentUser.email; if (!email || b.disabled) return;
+      b.disabled = true;
+      try { await comCarga("Enviando o link…", () => enviarLinkSenha(email)); fechar(); toast("Enviamos para " + email + " o link para criar uma senha nova"); }
+      catch(e){ $("#tsErr").textContent = "Não foi possível enviar o link: " + erroAuth(e); b.disabled = false; }
+    };
+  }
   $("#tsAt").focus();
   $("#tsOk").onclick = async () => {
     const err = m => { $("#tsErr").textContent = m; }, b = $("#tsOk"), n1 = $("#tsN1").value;
@@ -639,7 +851,7 @@ function abrirTrocaSenha(obrigatoria){
       await u.updatePassword(n1);
       try { sessionStorage.removeItem("lamic_trocar_senha"); } catch(_){}
       fechar(); toast("Senha alterada");
-    } catch(e){ err(erroAuth(e)); b.disabled = false; }
+    } catch(e){ err(/invalid-credential|wrong-password|invalid-login/.test(e && e.code || "") ? "A senha atual está incorreta." : erroAuth(e)); b.disabled = false; }
     finally { fimCarga(); }
   };
 }
@@ -678,7 +890,7 @@ function desenharSidebar(aba){
   const itens = [["atendimento", "Atendimento", ICON.file]];
   if (pode("dashboard")) itens.push(["dashboard", "Dashboard", ICON.chart]);
   itens.push(["configuracoes", "Configurações", ICON.config]);
-  const funcao = NOME_PERFIL[perfil.perfil] || "Atendente", nome = String(perfil.nome || perfil.usuario || "");
+  const funcao = NOME_PERFIL[perfil.perfil] || "Atendente", nome = String(perfil.nome || perfil.email || "");
   const assinatura = JSON.stringify([itens.map(i => i[0]), nome, funcao]);
   if (assinatura !== sbAssinatura){   // só redesenha se mudar o usuário, para não perder o foco do teclado
     sbAssinatura = assinatura;
@@ -1083,19 +1295,22 @@ function authSecundario(){   // cria contas sem desconectar o administrador
   }
   return appSecundario.auth();
 }
-/* A conta de um pedido recusado continua existindo no Firebase com o e-mail interno
-   (o navegador não apaga a conta de outra pessoa): nesse caso usa a versão seguinte (usuario+2@…). */
-async function contaLivre(a, usuario, versao, senha){
-  for (let v = versao; ; v++){
-    try { return {cred: await a.createUserWithEmailAndPassword(emailInterno(usuario, v), senha), versao: v, email: emailInterno(usuario, v)}; }
-    catch(e){ if (!/email-already-in-use/.test(e && e.code || "") || v >= versao + 20) throw e; }
-  }
-}
-async function criarContaAuth(usuario, versao, senha){
+/* Conta nova no Firebase para outra pessoa, com uma senha aleatória que ninguém fica sabendo:
+   a pessoa cria a própria senha pelo link que o sistema manda para o e-mail dela. */
+async function criarContaAuth(email, nome){
   const sec = authSecundario();
-  const c = await contaLivre(sec, usuario, versao, senha);
-  const uid = c.cred.user.uid; await sec.signOut();
-  return {uid, versao: c.versao, email: c.email};
+  const cred = await sec.createUserWithEmailAndPassword(email, aleatorioHex(16) + "!Aa1");
+  try { await cred.user.updateProfile({displayName: nome}); } catch(e){}
+  const uid = cred.user.uid; await sec.signOut();
+  return uid;
+}
+/* O navegador não apaga a conta de outra pessoa no Firebase: o e-mail de um usuário apagado ou de
+   um cadastro recusado continua com conta. Cadastrar de novo esse e-mail reaproveita a mesma conta (uid). */
+async function contaAntiga(email){
+  const u = todosUsuarios.find(x => normEmail(x.email) === email);
+  if (u) return u.uid;
+  try { let uid = null; (await db.ref("cadastros").once("value")).forEach(c => { if (!uid && normEmail((c.val() || {}).email) === email) uid = c.key; }); return uid; }
+  catch(e){ return null; }
 }
 
 /* =====================================================
@@ -1285,13 +1500,13 @@ function apagarUnidade(u){
 /* ---------- Usuário (quem não é administrador geral vê só o próprio) ---------- */
 function cfgMeuUsuario(){
   $("#cfgCorpo").innerHTML = `<section class="card"><h2>Meu usuário</h2>
-    <div class="meu-usuario"><div><b>${esc(perfil.nome)}</b><br><small>usuário: ${esc(perfil.usuario || "")} · ${perfil.unidade === "TODAS" ? "Todas as unidades" : esc(nomeUnidade(perfil.unidade))} · ${esc(NOME_PERFIL[perfil.perfil] || perfil.perfil)}</small></div>
+    <div class="meu-usuario"><div><b>${esc(perfil.nome)}</b><br><small>${esc(perfil.email || "")} · ${perfil.unidade === "TODAS" ? "Todas as unidades" : esc(nomeUnidade(perfil.unidade))} · ${esc(NOME_PERFIL[perfil.perfil] || perfil.perfil)}</small></div>
     <button class="linkbtn2" id="minhaSenha">Alterar senha</button></div></section>`;
   $("#minhaSenha").onclick = () => abrirTrocaSenha();
 }
 
 /* ---------- Usuários · lista, gerenciar e permissões (somente ADMIN de TODAS) ---------- */
-let todosUsuarios = [], listaUsuarios = [];   // todos: inclui os substituídos (troca de senha) e os apagados
+let todosUsuarios = [], listaUsuarios = [];   // todos: inclui os apagados (e os substituídos do login antigo por usuário)
 function ouvirUsuarios(desenhar){
   const ref = db.ref("usuarios");
   const cb = ref.on("value", snap => {
@@ -1302,7 +1517,6 @@ function ouvirUsuarios(desenhar){
   }, e => desenhar(msgErro(e)));
   desligar.push(() => ref.off("value", cb));
 }
-const proximaVersao = usuario => 1 + Math.max(0, ...todosUsuarios.filter(x => x.usuario === usuario).map(x => x.versao || 1));
 const nomeUn = c => c === "TODAS" ? "Todas as unidades" : nomeUnidade(c);
 const inicial = s => (Array.from(String(s || "").trim())[0] || "?").toUpperCase();
 const tagPerfil = p => `<span class="pf ${esc(String(p || "").toLowerCase())}">${esc(NOME_PERFIL[p] || p)}</span>`;
@@ -1312,14 +1526,14 @@ function termosDoUsuario(u){
   const l = todosModelos().filter(m => !m.removido && u.termos[familiaDe(m)]).map(m => m.curto || m.nome);
   return l.length ? l.join(" · ") : "Nenhum termo";
 }
-const buscaUsuario = (u, q) => !q || String(u.nome).toLowerCase().includes(q) || String(u.usuario).includes(q);
+const buscaUsuario = (u, q) => !q || String(u.nome).toLowerCase().includes(q) || String(u.email || "").includes(q);
 
 function cfgUsuarios(){
-  $("#cfgCorpo").innerHTML = `<div class="filtros"><input id="uBusca" placeholder="Buscar por nome ou usuário" aria-label="Buscar usuário">
+  $("#cfgCorpo").innerHTML = `<div class="filtros"><input id="uBusca" placeholder="Buscar por nome ou e-mail" aria-label="Buscar usuário">
       <select id="uFiltro" aria-label="Perfil"><option value="">Todos os perfis</option>${Object.entries(NOME_PERFIL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
       <small id="uConta"></small></div>
     <div id="uCartoes" class="u-cartoes"><p class="vazio">Carregando…</p></div>
-    <p class="hint">Clique num usuário para ver os dados e alterar a senha. Para cadastrar, editar ou apagar, use <a href="#configuracoes/usuario/gerenciar">Gerenciar</a>.</p>`;
+    <p class="hint">Clique num usuário para ver os dados e enviar o link de senha nova. Para cadastrar, editar ou apagar, use <a href="#configuracoes/usuario/gerenciar">Gerenciar</a>.</p>`;
   const el = $("#uCartoes");
   const desenhar = erro => {
     if (!el.isConnected) return;
@@ -1329,7 +1543,7 @@ function cfgUsuarios(){
     el.innerHTML = !l.length ? '<p class="vazio">Nenhum usuário neste filtro.</p>' : l.map(u => { const eu = u.uid === usuarioFb.uid;
       return `<button type="button" class="u-cartao livre${u.ativo ? "" : " fora"}" data-uid="${esc(u.uid)}" aria-label="Ver os dados de ${esc(u.nome)}">
         <span class="u-av ${esc(String(u.perfil).toLowerCase())}" aria-hidden="true">${esc(inicial(u.nome))}</span>
-        <b class="u-nome">${esc(u.nome)}</b><small class="u-login">${esc(u.usuario)}${eu ? " · você" : ""}</small>
+        <b class="u-nome">${esc(u.nome)}</b><small class="u-login">${esc(u.email)}${eu ? " · você" : ""}</small>
         <span class="u-un">${esc(nomeUn(u.unidade))}</span>
         <span class="u-tags">${tagPerfil(u.perfil)}${tagAtivo(u)}</span></button>`; }).join("");
   };
@@ -1337,49 +1551,31 @@ function cfgUsuarios(){
   $("#uBusca").oninput = $("#uFiltro").onchange = () => desenhar("");
   el.onclick = e => { const c = e.target.closest("[data-uid]"); if (c) abrirUsuario(c.dataset.uid); };
 }
-/* Janela com os dados do usuário e o botão de alterar a senha */
+/* Janela com os dados do usuário. Senha: a própria se troca com a senha atual; a de outra pessoa,
+   o administrador manda o link para ela criar a senha nova (o navegador não troca a senha de outra pessoa). */
 function abrirUsuario(uid){
   const u = listaUsuarios.find(x => x.uid === uid); if (!u) return;
   const eu = u.uid === usuarioFb.uid;
-  const j = abrirJanela({titulo: u.nome, sub: "usuário: " + u.usuario + (eu ? " · você" : ""), topo: tagAtivo(u), classe: "jan-m"});
-  const info = [["Unidade", nomeUn(u.unidade)], ["Perfil", NOME_PERFIL[u.perfil] || u.perfil], ["Status", u.ativo ? "Ativo" : "Inativo"], ["Termos que pode gerar", termosDoUsuario(u), "largo"]];
+  const j = abrirJanela({titulo: u.nome, sub: u.email + (eu ? " · você" : ""), topo: tagAtivo(u), classe: "jan-m"});
+  const info = [["E-mail", u.email, "largo"], ["Unidade", nomeUn(u.unidade)], ["Perfil", NOME_PERFIL[u.perfil] || u.perfil], ["Status", u.ativo ? "Ativo" : "Inativo"], ["Termos que pode gerar", termosDoUsuario(u), "largo"]];
   j.corpo.innerHTML = secaoJanela(ICON.user, "Dados do usuário", `<dl class="rs-info">${info.map(([k, v, c]) => `<div${c ? ` class="${c}"` : ""}><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`)
-    + secaoJanela(ICON.cadeado, "Senha", `<div id="uSenhaArea"><p class="hint">${eu ? "Troque a sua senha informando a senha atual." : "Defina uma senha nova. A pessoa passa a entrar com ela."}</p>
-        <button type="button" class="sec" id="uSenha">${ICON.cadeado} Alterar senha</button></div>`)
+    + secaoJanela(ICON.cadeado, "Senha", `<p class="hint" id="uSenhaTxt"></p>
+        <button type="button" class="sec" id="uSenha">${ICON.cadeado} ${eu ? "Alterar senha" : "Enviar link de senha nova"}</button>`)
     + `<div class="jan-acoes">${eu ? "" : `<button type="button" class="sec" id="uEditar">${ICON.lapis} Editar usuário</button>`}<button type="button" data-volta>Fechar</button></div>`;
+  $("#uSenhaTxt").textContent = eu ? "Troque a sua senha informando a senha atual."
+    : `O sistema manda para ${u.email} um link para a pessoa criar uma senha nova. A senha atual continua valendo até ela criar a nova. O link vale por 1 hora.`;
   $("[data-volta]", j.corpo).onclick = j.fechar;
   if ($("#uEditar")) $("#uEditar").onclick = () => { j.fechar(); formUsuario(u); };
-  $("#uSenha").onclick = () => {
+  $("#uSenha").onclick = async () => {
     if (eu){ j.fechar(); return abrirTrocaSenha(); }
-    const area = $("#uSenhaArea");
-    area.innerHTML = `<div class="jan-form"><label>Nova senha <input type="password" id="uNs1" autocomplete="new-password" placeholder="8+ caracteres, com número e símbolo"></label>
-      <label>Repita a nova senha <input type="password" id="uNs2" autocomplete="new-password"></label>
-      <div class="err" id="uNsErr" role="alert"></div><button type="button" id="uNsOk">${ICON.ok} Salvar nova senha</button></div>`;
-    $("#uNs1").focus();
-    $("#uNsOk").onclick = async () => {
-      const s = $("#uNs1").value, b = $("#uNsOk"), err = m => { $("#uNsErr").textContent = m; };
-      if (!senhaForte(s)) return err(REGRA_SENHA);
-      if (s !== $("#uNs2").value) return err("As duas senhas não são iguais.");
-      err(""); b.disabled = true; b.textContent = "Salvando…"; mostrarCarga("Salvando a nova senha…");
-      try { await novaSenhaPara(u, s); toast("Nova senha definida para " + u.usuario); j.fechar(); }
-      catch(e){ err(erroAuth(e)); b.disabled = false; b.innerHTML = `${ICON.ok} Salvar nova senha`; }
-      finally { fimCarga(); }
-    };
+    const b = $("#uSenha"); if (b.disabled) return;
+    b.disabled = true;
+    try {
+      await comCarga("Enviando o link…", () => enviarLinkSenha(u.email));
+      auditar("USUARIO_SALVO", {}, "link de senha nova enviado: " + u.email);
+      toast("Link de senha nova enviado para " + u.email); j.fechar();
+    } catch(e){ toast("Não foi possível enviar o link: " + erroAuth(e), true); b.disabled = false; }
   };
-}
-/* Nova senha: o Firebase não deixa um navegador trocar a senha de outra pessoa, então o sistema
-   cria uma conta nova para o mesmo usuário (mesmo nome, unidade, perfil e termos) e desativa a antiga. */
-async function novaSenhaPara(u, senha){
-  const {uid: novoUid, versao, email} = await criarContaAuth(u.usuario, proximaVersao(u.usuario), senha);
-  const reg = {nome: u.nome, usuario: u.usuario, email, unidade: u.unidade, perfil: u.perfil, ativo: u.ativo === true, versao};
-  if (u.termos) reg.termos = u.termos;
-  await db.ref().update({
-    ["usuarios/" + novoUid]: reg,
-    ["usuarios/" + u.uid + "/ativo"]: false,
-    ["usuarios/" + u.uid + "/substituido"]: true,
-    [chaveLogin(u.usuario)]: {email, uid: novoUid}
-  });
-  auditar("USUARIO_SALVO", {}, `nova senha: ${u.usuario}`);
 }
 
 /* Pedidos de cadastro feitos na tela de login */
@@ -1389,19 +1585,19 @@ function desenharPedidos(){
   $("#cadN").textContent = l.length === 1 ? "1 aguardando" : l.length + " aguardando";
   $("#cadLista").innerHTML = l.map(c => `<li class="linha" data-cuid="${esc(c.uid)}">
       <span class="u-av atendente" aria-hidden="true">${esc(inicial(c.nome))}</span>
-      <div class="linha-txt"><b>${esc(c.nome)}</b><small>usuário: ${esc(c.usuario)} · ${esc(nomeUn(c.unidade))}${c.em ? " · pediu em " + esc(fmt(c.em)) : ""}</small></div>
+      <div class="linha-txt"><b>${esc(c.nome)}</b><small>${esc(c.email)} · ${esc(nomeUn(c.unidade))}${c.em ? " · pediu em " + esc(fmt(c.em)) : ""}</small></div>
       <div class="linha-acoes"><button type="button" class="sec perigo" data-act="recusar" aria-label="Recusar o cadastro de ${esc(c.nome)}">${ICON.x} Recusar</button>
         <button type="button" data-act="autorizar" aria-label="Autorizar o cadastro de ${esc(c.nome)}">${ICON.ok} Autorizar</button></div></li>`).join("");
 }
 function recusarPedido(c){
-  confirmar({titulo: "Recusar cadastro", sub: `${c.nome} · usuário: ${c.usuario}`, botao: "Recusar cadastro", icone: ICON.x,
-    texto: "A pessoa não terá acesso ao painel. O nome de usuário fica livre para um novo pedido.",
+  confirmar({titulo: "Recusar cadastro", sub: `${c.nome} · ${c.email}`, botao: "Recusar cadastro", icone: ICON.x,
+    texto: "A pessoa não terá acesso ao painel. Se ela precisar do acesso depois, cadastre-a em Novo usuário com o mesmo e-mail.",
     acao: async () => {
-      const l = (await db.ref(chaveLogin(c.usuario)).once("value")).val();
+      const chave = chaveLogin(c.email), l = (await db.ref(chave).once("value")).val();
       const up = {["cadastros/" + c.uid + "/situacao"]: "RECUSADO", ["cadastros/" + c.uid + "/decisao"]: {em: TS(), por: perfil.nome, uid: usuarioFb.uid}};
-      if (l && l.uid === c.uid) up[chaveLogin(c.usuario)] = null;   // libera o nome de usuário
+      if (l && l.uid === c.uid) up[chave] = null;   // sem o registro do login, a conta não entra
       await db.ref().update(up);
-      auditar("USUARIO_SALVO", {}, `cadastro recusado: ${c.usuario} · ${c.nome}`); toast("Cadastro de " + c.usuario + " recusado"); return true;
+      auditar("USUARIO_SALVO", {}, `cadastro recusado: ${c.email} · ${c.nome}`); toast("Cadastro de " + c.nome + " recusado"); return true;
     }});
 }
 
@@ -1411,7 +1607,7 @@ function cfgGerenciar(){
       <ul class="linhas" id="cadLista"></ul></section>
     <section class="card"><div class="lh"><h2>Gerenciar usuários</h2><button type="button" id="uNovo">${ICON.mais} Novo usuário</button></div>
     <p class="hint">Crie, edite ou apague usuários. Em editar você escolhe a unidade, o perfil e quais termos a pessoa pode gerar.</p>
-    <div class="filtros"><input id="uBusca" placeholder="Buscar por nome ou usuário" aria-label="Buscar usuário"></div>
+    <div class="filtros"><input id="uBusca" placeholder="Buscar por nome ou e-mail" aria-label="Buscar usuário"></div>
     <div id="uTabela"><p class="vazio">Carregando…</p></div></section>`;
   const el = $("#uTabela");
   const desenhar = erro => {
@@ -1420,10 +1616,10 @@ function cfgGerenciar(){
     const q = $("#uBusca").value.trim().toLowerCase(), l = listaUsuarios.filter(u => buscaUsuario(u, q));
     el.innerHTML = !l.length ? '<p class="vazio">Nenhum usuário.</p>' : `<div class="tbw"><table class="tb"><thead><tr><th>Usuário</th><th>Unidade</th><th>Perfil</th><th>Termos</th><th>Status</th><th>Ações</th></tr></thead><tbody>${l.map(u => {
       const eu = u.uid === usuarioFb.uid, trava = eu ? ' disabled title="Você não pode alterar nem apagar o próprio usuário. Peça a outro administrador."' : "";
-      return `<tr data-uid="${esc(u.uid)}"><td><b>${esc(u.nome)}</b><small class="bloco">${esc(u.usuario)}${eu ? " · você" : ""}</small></td><td>${esc(nomeUn(u.unidade))}</td>
+      return `<tr data-uid="${esc(u.uid)}"><td><b>${esc(u.nome)}</b><small class="bloco u-email">${esc(u.email)}${eu ? " · você" : ""}</small></td><td>${esc(nomeUn(u.unidade))}</td>
         <td>${tagPerfil(u.perfil)}</td><td><small>${esc(termosDoUsuario(u))}</small></td><td>${tagAtivo(u)}</td>
-        <td><div class="stc"><button type="button" class="ic" data-act="editar" aria-label="Editar ${esc(u.usuario)}"${trava || ' title="Editar usuário"'}>${ICON.lapis}</button>
-          <button type="button" class="ic perigo" data-act="apagar" aria-label="Apagar ${esc(u.usuario)}"${trava || ' title="Apagar usuário"'}>${ICON.lixo}</button></div></td></tr>`; }).join("")}</tbody></table></div>`;
+        <td><div class="stc"><button type="button" class="ic" data-act="editar" aria-label="Editar ${esc(u.nome)}"${trava || ' title="Editar usuário"'}>${ICON.lapis}</button>
+          <button type="button" class="ic perigo" data-act="apagar" aria-label="Apagar ${esc(u.nome)}"${trava || ' title="Apagar usuário"'}>${ICON.lixo}</button></div></td></tr>`; }).join("")}</tbody></table></div>`;
   };
   ouvirUsuarios(desenhar);
   $("#uBusca").oninput = () => desenhar("");
@@ -1450,20 +1646,22 @@ function dicaPerfil(p){
   const l = PERMISSOES.flatMap(g => g.itens).filter(([k]) => permPerfil(p, k)).map(x => x[1].toLowerCase());
   return l.length ? "Pode: " + l.join(", ") + ". Ajuste em Permissões." : "Sem nenhuma permissão. Ajuste em Permissões.";
 }
-/* Mesma janela para cadastrar, editar e autorizar um pedido de cadastro (pedido: a pessoa já criou
-   o usuário e a senha). Termos: sem a lista, pode gerar todos (inclusive os novos). */
+/* Mesma janela para cadastrar, editar e autorizar um pedido de cadastro (pedido: a pessoa já informou
+   o e-mail e criou a senha). Novo usuário: o sistema manda para o e-mail o link para a pessoa criar a
+   senha. Termos: sem a lista, pode gerar todos (inclusive os novos). */
 function formUsuario(u, pedido = null){
   const novo = !u && !pedido;
   const j = abrirJanela({titulo: pedido ? "Autorizar cadastro" : novo ? "Novo usuário" : "Editar usuário", classe: "jan-m", fixa: true,
-    sub: pedido ? `${pedido.nome} · usuário: ${pedido.usuario}` : novo ? "Cadastre quem vai acessar o painel." : `${u.nome} · usuário: ${u.usuario}`, topo: pedido ? '<span class="st pend">Aguardando</span>' : ""});
+    sub: pedido ? `${pedido.nome} · ${pedido.email}` : novo ? "Cadastre quem vai acessar o painel." : `${u.nome} · ${u.email}`, topo: pedido ? '<span class="st pend">Aguardando</span>' : ""});
   const un = pedido ? pedido.unidade : novo ? "TODAS" : u.unidade, faltaUn = un !== "TODAS" && !UNIDADES.some(x => x[0] === un);
   const optsUn = `<option value="TODAS">Todas as unidades</option>` + UNIDADES.map(x => `<option value="${esc(x[0])}">${esc(x[0])} – ${esc(x[1])}</option>`).join("") + (faltaUn ? `<option value="${esc(un)}">${esc(un)} (unidade apagada)</option>` : "");
   const modelos = todosModelos().filter(m => !m.removido);
   j.corpo.innerHTML = `<div class="jan-form">${secaoJanela(ICON.user, "Dados de acesso", `
       <label>Nome <input id="fuNome" maxlength="80" autocomplete="off" placeholder="Ex.: Maria – Recepção Salesianos"></label>
-      <label>Usuário <input id="fuUsr" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Ex.: maria.salesianos" ${novo ? "" : "disabled"}></label>
-      <small class="hint campo-dica">${pedido ? "Escolhido pela pessoa no cadastro. Ela entra com ele e com a senha que criou." : novo ? "Letras minúsculas, números, ponto, traço ou _ (3 a 30)." : "O usuário de login não muda. Para trocar, apague e cadastre de novo."}</small>
-      ${novo ? `<label>Senha inicial <input id="fuSenha" type="password" autocomplete="new-password" placeholder="8+ caracteres, com número e símbolo"></label>` : ""}
+      <label>E-mail <input id="fuEmail" type="email" maxlength="120" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="email" placeholder="Ex.: maria.souza@gmail.com" ${novo ? "" : "disabled"}></label>
+      <small class="hint campo-dica">${pedido ? "Informado pela pessoa no cadastro. Ela entra com ele e com a senha que criou, depois de confirmar o e-mail pelo link que recebeu."
+        : novo ? "A pessoa recebe neste e-mail o link para criar a própria senha. Depois é só entrar com o e-mail e essa senha."
+        : "O e-mail de login não muda. Para trocar, apague o usuário e cadastre de novo com o e-mail novo."}</small>
       <div class="grid2"><label>Unidade <select id="fuUn">${optsUn}</select></label>
         <label>Perfil <select id="fuPerf">${Object.entries(NOME_PERFIL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label></div>
       <p class="hint" id="fuPerfDica"></p>
@@ -1474,12 +1672,11 @@ function formUsuario(u, pedido = null){
     <div class="err" id="fuErr" role="alert"></div>
     <div class="jan-acoes"><button type="button" class="sec" data-volta>Cancelar</button><button type="button" id="fuOk">${pedido ? ICON.ok + " Autorizar acesso" : novo ? "Cadastrar usuário" : "Salvar alterações"}</button></div></div>`;
   const quem = pedido || u;
-  $("#fuNome").value = quem ? quem.nome : ""; $("#fuUsr").value = quem ? quem.usuario : "";
+  $("#fuNome").value = quem ? quem.nome : ""; $("#fuEmail").value = quem ? quem.email : "";
   $("#fuUn").value = un; $("#fuPerf").value = u ? u.perfil : "ATENDENTE";
   const dica = () => { $("#fuPerfDica").textContent = dicaPerfil($("#fuPerf").value); }, todos = () => { $("#fuTermos").hidden = $("#fuTodos").checked; };
   dica(); todos();
   $("#fuPerf").onchange = dica; $("#fuTodos").onchange = todos;
-  $("#fuUsr").oninput = e => { e.target.value = normUsuario(e.target.value).replace(/\s/g, ""); };
   $("[data-volta]", j.corpo).onclick = j.fechar;
   $("#fuNome").focus();
   $("#fuOk").onclick = async () => {
@@ -1496,51 +1693,64 @@ function formUsuario(u, pedido = null){
     if (pedido){   // a conta já existe: cria o registro do usuário e fecha o pedido, numa gravação só
       err(""); b.disabled = true; b.textContent = "Autorizando…"; mostrarCarga("Autorizando o acesso…");
       try {
-        const l = (await db.ref(chaveLogin(pedido.usuario)).once("value")).val();
-        if (l && l.uid !== pedido.uid){ err("Este nome de usuário já está em uso por outra pessoa. Recuse este pedido."); b.disabled = false; b.innerHTML = rotulo; return; }
-        const reg = {nome, usuario: pedido.usuario, email: pedido.email, unidade, perfil: perf, ativo: true, versao: pedido.versao || 1}; if (termos) reg.termos = termos;
+        const chave = chaveLogin(pedido.email), l = (await db.ref(chave).once("value")).val();
+        if (l && l.uid !== pedido.uid){ err("Este e-mail já está em uso por outro usuário. Recuse este pedido."); b.disabled = false; b.innerHTML = rotulo; return; }
+        const reg = {nome, email: pedido.email, unidade, perfil: perf, ativo: true}; if (termos) reg.termos = termos;
         const up = {["usuarios/" + pedido.uid]: reg, ["cadastros/" + pedido.uid + "/situacao"]: "APROVADO", ["cadastros/" + pedido.uid + "/decisao"]: {em: TS(), por: perfil.nome, uid: usuarioFb.uid}};
-        if (!l) up[chaveLogin(pedido.usuario)] = {email: pedido.email, uid: pedido.uid};
+        if (!l) up[chave] = {email: pedido.email, uid: pedido.uid};
         await db.ref().update(up);
-        auditar("USUARIO_SALVO", {}, `cadastro autorizado: ${pedido.usuario} · ${resumo}`);
-        toast("Acesso de " + pedido.usuario + " liberado"); j.fechar();
+        auditar("USUARIO_SALVO", {}, `cadastro autorizado: ${pedido.email} · ${resumo}`);
+        toast("Acesso de " + pedido.nome + " liberado"); j.fechar();
       } catch(e){ err("Não foi possível autorizar: " + msgErro(e)); b.disabled = false; b.innerHTML = rotulo; }
       finally { fimCarga(); }
       return;
     }
     if (novo){
-      const usuario = normUsuario($("#fuUsr").value), senha = $("#fuSenha").value;
-      if (!usuarioValido(usuario)) return err("Usuário inválido. Use 3 a 30 letras minúsculas, números, ponto, traço ou _.");
-      if (!senhaForte(senha)) return err(REGRA_SENHA);
+      const email = normEmail($("#fuEmail").value);
+      if (!emailValido(email)) return err(MSG_EMAIL);
       err(""); b.disabled = true; b.textContent = "Cadastrando…"; mostrarCarga("Cadastrando o usuário…");
       try {
-        if ((await db.ref(chaveLogin(usuario)).once("value")).exists()) throw {code: "auth/email-already-in-use"};
-        const {uid, versao, email} = await criarContaAuth(usuario, proximaVersao(usuario), senha);
-        const reg = {nome, usuario, email, unidade, perfil: perf, ativo, versao}; if (termos) reg.termos = termos;
-        await db.ref().update({["usuarios/" + uid]: reg, [chaveLogin(usuario)]: {email, uid}});
-        auditar("USUARIO_SALVO", {}, `novo: ${usuario} · ${resumo}`);
-        toast("Usuário " + usuario + " cadastrado"); j.fechar();
-      } catch(e){ err(/email-already-in-use/.test(e && e.code || "") ? "Já existe um usuário com esse nome. Escolha outro." : erroAuth(e)); b.disabled = false; b.innerHTML = rotulo; }
-      finally { fimCarga(); }
+        if (listaUsuarios.some(x => normEmail(x.email) === email)) throw {code: "auth/email-already-in-use"};
+        if (pedidosCadastro.some(x => normEmail(x.email) === email)) throw {pedido: true};
+        let uid, reativado = false;
+        try { uid = await criarContaAuth(email, nome); }
+        catch(e){
+          if (!/email-already-in-use/.test(e && e.code || "")) throw e;
+          uid = await contaAntiga(email); reativado = true;   // usuário apagado ou cadastro recusado: reaproveita a conta
+          if (!uid) throw {orfa: true};
+        }
+        const reg = {nome, email, unidade, perfil: perf, ativo}; if (termos) reg.termos = termos;
+        await db.ref().update({["usuarios/" + uid]: reg, [chaveLogin(email)]: {email, uid}});
+        auditar("USUARIO_SALVO", {}, `${reativado ? "cadastrado de novo" : "novo"}: ${email} · ${resumo}`);
+        let enviado = true;
+        try { await enviarLinkSenha(email); } catch(e){ enviado = false; }
+        toast(enviado ? `Usuário cadastrado. Enviamos para ${email} o link para criar a senha.` : "Usuário cadastrado, mas o e-mail não foi enviado. Abra o usuário na lista e use “Enviar link de senha nova”.", !enviado);
+        j.fechar();
+      } catch(e){
+        err(e && e.pedido ? "Esta pessoa já pediu cadastro com este e-mail. Autorize o pedido em Pedidos de cadastro, no alto desta página."
+          : e && e.orfa ? "Este e-mail já tem uma conta no Firebase, mas sem usuário no sistema. Peça à equipe de TI para apagar a conta em Firebase → Authentication e cadastre de novo."
+          : /email-already-in-use/.test(e && e.code || "") ? "Já existe um usuário com este e-mail." : erroAuth(e));
+        b.disabled = false; b.innerHTML = rotulo;
+      } finally { fimCarga(); }
       return;
     }
     err(""); b.disabled = true; b.textContent = "Salvando…"; mostrarCarga("Salvando o usuário…");
     try {
       await db.ref("usuarios/" + u.uid).update({nome, unidade, perfil: perf, ativo, termos});
-      auditar("USUARIO_SALVO", {}, `${u.usuario} · ${resumo}`);
-      toast("Usuário " + u.usuario + " atualizado"); j.fechar();
+      auditar("USUARIO_SALVO", {}, `${u.email} · ${resumo}`);
+      toast("Usuário " + nome + " atualizado"); j.fechar();
     } catch(e){ err("Não foi possível salvar: " + msgErro(e)); b.disabled = false; b.textContent = rotulo; }
     finally { fimCarga(); }
   };
 }
-/* Apagar: a conta perde o acesso e sai da lista; o registro fica (o histórico aponta para ele)
-   e o nome de usuário fica livre para um cadastro novo. */
+/* Apagar: a conta perde o acesso e sai da lista; o registro fica (o histórico aponta para ele).
+   Para dar o acesso de novo, basta cadastrar o mesmo e-mail em Novo usuário. */
 function apagarUsuario(u){
-  confirmar({titulo: "Apagar usuário", sub: `${u.nome} · usuário: ${u.usuario}`, botao: "Apagar usuário",
-    texto: "A pessoa perde o acesso ao painel na hora e sai da lista. O que ela fez continua no histórico, e o nome de usuário fica livre para um novo cadastro.",
+  confirmar({titulo: "Apagar usuário", sub: `${u.nome} · ${u.email}`, botao: "Apagar usuário",
+    texto: "A pessoa perde o acesso ao painel na hora e sai da lista. O que ela fez continua no histórico. Para dar o acesso de novo, cadastre o mesmo e-mail em Novo usuário.",
     acao: async () => {
-      await db.ref().update({["usuarios/" + u.uid + "/ativo"]: false, ["usuarios/" + u.uid + "/apagado"]: true, [chaveLogin(u.usuario)]: null});
-      auditar("USUARIO_SALVO", {}, "apagado: " + u.usuario); toast("Usuário " + u.usuario + " apagado"); return true;
+      await db.ref().update({["usuarios/" + u.uid + "/ativo"]: false, ["usuarios/" + u.uid + "/apagado"]: true, [chaveLogin(u.email)]: null});
+      auditar("USUARIO_SALVO", {}, "apagado: " + u.email); toast("Usuário " + u.nome + " apagado"); return true;
     }});
 }
 
