@@ -105,6 +105,7 @@ function ouvirPerfil(u){
     if (!p || p.ativo !== true || p.substituido || p.apagado){
       msgLogin = "Seu acesso ao painel foi alterado pelo administrador. Entre de novo ou fale com ele.";
       document.querySelectorAll(".modal").forEach(m => m.remove());
+      mostrarCarga("Saindo do sistema…", false);
       perfil = null; auth.signOut(); return;
     }
     const antes = JSON.stringify([perfil.perfil, perfil.unidade]), termos = JSON.stringify(perfil.termos || null);
@@ -155,7 +156,15 @@ function rota(){
   const aba = h.slice(1).split("/")[0];
   telaPainel(aba === "dashboard" && pode("dashboard") ? "dashboard" : aba === "configuracoes" || aba === "usuarios" ? "configuracoes" : "atendimento");
 }
-addEventListener("hashchange", rota);
+/* Trocar de tela no painel abre a tela de carregamento leve até a nova tela ficar pronta */
+function textoAbrindo(){
+  const [a, s, ss] = location.hash.slice(1).split("/");
+  if (a === "dashboard") return "Abrindo o Dashboard…";
+  if (a !== "configuracoes" && a !== "usuarios") return "Abrindo o Atendimento…";
+  const aba = s && abasConfig().find(x => x.id === s), sub = aba && ss && aba.subs.find(x => x[0] === ss);
+  return "Abrindo " + (sub ? sub[1] : aba ? aba.nome : "as Configurações") + "…";
+}
+addEventListener("hashchange", () => { if (authPronto && usuarioFb && perfil) mostrarCarga(textoAbrindo()); rota(); });
 
 function cabecalho(){
   const painel = firebaseOk && authPronto && !!usuarioFb && !!perfil;
@@ -411,9 +420,11 @@ async function telaLogin(){
       if (f.n >= LOGIN_DESAFIO && !desafioOk()){ mostrarDesafio(true); throw {robo: true}; }
       if (!l || !l.email) throw {code: "auth/invalid-credential"};
       try { sessionStorage.setItem("lamic_login_novo", "1"); if (senhaForte(senha)) sessionStorage.removeItem("lamic_trocar_senha"); else sessionStorage.setItem("lamic_trocar_senha", "1"); } catch(e){}
+      mostrarCarga("Entrando no sistema…", false);   // fecha quando o painel abrir (telaPainel)
       await auth.signInWithEmailAndPassword(l.email, senha);
       try { sessionStorage.removeItem(chaveFalha(usuario)); } catch(e){}
     } catch(e){
+      fimCarga();
       if (e && e.bloqueio) err.textContent = `Usuário bloqueado por excesso de tentativas. Tente de novo em ${minutosAte(e.bloqueio)} minuto${minutosAte(e.bloqueio) > 1 ? "s" : ""}.`;
       else if (e && e.robo) err.textContent = $("#desIn").value ? "Código de verificação incorreto. Tente o novo código." : "Digite o código de verificação.";
       else if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(e && e.code || "")){
@@ -465,7 +476,7 @@ async function telaCadastro(){
     if (!senhaForte(senha)) return err(REGRA_SENHA);
     if (senha !== $("#cSen2").value) return err("As duas senhas não são iguais.");
     if (!$("#cAceite").checked) return err("Para enviar, marque que leu e concorda com os Termos de uso e a Política de privacidade.");
-    err(""); b.disabled = true; b.textContent = "Enviando…";
+    err(""); b.disabled = true; b.textContent = "Enviando…"; mostrarCarga("Enviando o cadastro…");
     emConfiguracao = true;   // a conta nova entra sozinha no Firebase: a tela não deve abrir o painel
     let cred = null;
     try {
@@ -486,7 +497,7 @@ async function telaCadastro(){
       err(/email-already-in-use/.test(e && e.code || "") ? "Este usuário já existe ou já foi pedido. Escolha outro."
         : /PERMISSION_DENIED|permission/i.test(String(e && (e.code || e.message))) ? "Não foi possível enviar o cadastro. Tente de novo ou fale com o administrador." : erroAuth(e));
       b.disabled = false; b.textContent = "Enviar cadastro";
-    }
+    } finally { fimCarga(); }
   };
   $("#cNome").focus();
   let uns = UNIDADES_PADRAO.map(x => [x[0], x[1], true]);   // os nomes das unidades são públicos
@@ -536,7 +547,7 @@ function telaPrimeiroAcesso(){
     if (!usuarioValido(usuario)) return err("Usuário inválido. Use 3 a 30 letras minúsculas, números, ponto, traço ou _.");
     if (!senhaForte(senha)) return err(REGRA_SENHA);
     if (senha !== $("#psen2").value) return err("As duas senhas não são iguais.");
-    err(""); b.disabled = true; b.textContent = "Criando…";
+    err(""); b.disabled = true; b.textContent = "Criando…"; mostrarCarga("Criando o administrador…", false);   // fecha quando o painel abrir
     emConfiguracao = true;
     let cred = null;
     try {
@@ -552,7 +563,7 @@ function telaPrimeiroAcesso(){
       emConfiguracao = false;
       await aoMudarLogin(auth.currentUser);
     } catch(e){
-      emConfiguracao = false;
+      emConfiguracao = false; fimCarga();
       if (cred && cred.user) { try { await cred.user.delete(); } catch(_){} }
       err(/PERMISSION_DENIED|permission/i.test(String(e && (e.code || e.message))) ? "O sistema já foi configurado. Recarregue a página e entre com seu usuário." : erroAuth(e));
       b.disabled = false; b.textContent = "Criar administrador e entrar";
@@ -592,6 +603,7 @@ function sessaoVencida(){
   if (!usuarioFb || !perfil || Date.now() - ultimoUso < CONFIG.INATIVIDADE_MIN * 60000) return false;
   msgLogin = `Sessão encerrada após ${CONFIG.INATIVIDADE_MIN} minutos sem uso. Entre de novo.`;
   document.querySelectorAll(".modal").forEach(m => m.remove());
+  mostrarCarga("Saindo do sistema…", false);
   perfil = null; auth.signOut();
   return true;
 }
@@ -620,7 +632,7 @@ function abrirTrocaSenha(obrigatoria){
     if (!senhaForte(n1)) return err(REGRA_SENHA);
     if (n1 === $("#tsAt").value) return err("A nova senha precisa ser diferente da atual.");
     if (n1 !== $("#tsN2").value) return err("As duas senhas novas não são iguais.");
-    b.disabled = true;
+    b.disabled = true; mostrarCarga("Trocando a senha…");
     try {
       const u = auth.currentUser;
       await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email, $("#tsAt").value));
@@ -628,6 +640,7 @@ function abrirTrocaSenha(obrigatoria){
       try { sessionStorage.removeItem("lamic_trocar_senha"); } catch(_){}
       fechar(); toast("Senha alterada");
     } catch(e){ err(erroAuth(e)); b.disabled = false; }
+    finally { fimCarga(); }
   };
 }
 
@@ -636,7 +649,7 @@ function abrirTrocaSenha(obrigatoria){
    ===================================================== */
 let abaAtual = "";
 function telaPainel(aba){
-  fimCarga();
+  if (aba !== "dashboard") fimCarga();   // o Dashboard fecha a tela de carregamento quando os números chegam (carregarDash)
   abaAtual = aba;
   desenharSidebar(aba);
   $("#app").innerHTML = `
@@ -746,7 +759,11 @@ function iniciarSidebar(){
   sb.addEventListener("scroll", () => { esconderDica(); abrirMenuConta(false); });
 
   $("#sair").innerHTML = `${ICON.sair} Sair do sistema`;
-  $("#sair").onclick = () => { abrirMenuConta(false); location.hash = ""; auth.signOut(); };
+  $("#sair").onclick = () => {
+    abrirMenuConta(false); mostrarCarga("Saindo do sistema…", false);   // fecha quando a tela de login aparecer
+    history.replaceState(null, "", location.pathname + location.search);   // limpa o endereço sem redesenhar o painel
+    auth.signOut();
+  };
   conta.onclick = () => abrirMenuConta(menu.hidden);
   document.addEventListener("pointerdown", e => { if (!menu.hidden && !menu.contains(e.target) && !conta.contains(e.target)) abrirMenuConta(false); });
   menu.addEventListener("focusout", e => { if (e.relatedTarget && !menu.contains(e.relatedTarget) && !conta.contains(e.relatedTarget)) abrirMenuConta(false); });
@@ -875,7 +892,7 @@ async function gerarLink(){
   if (!unidade) return err("Selecione a unidade.");
   if (!digits(cpf)) return err("Informe o CPF de quem vai assinar.");
   if (!cpfValido(cpf)) return err("CPF inválido. Confira os números.");
-  err(""); b.disabled = true; b.dataset.ocupado = "1"; b.innerHTML = "Gerando…";
+  err(""); b.disabled = true; b.dataset.ocupado = "1"; b.innerHTML = "Gerando…"; mostrarCarga("Gerando o link…");
   try {
     const token = aleatorioHex(20), senha = gerarSenha(), id = aleatorioHex(5).toUpperCase(), agora = Math.round(agoraServidor());
     const publico = {id, modelo, pedido, unidade, criadoEm: TS(), expiraEm: agora + CONFIG.VALIDADE_MIN * 6e4, status: "PENDENTE"};
@@ -906,7 +923,7 @@ async function gerarLink(){
     $("#pedido").value = ""; $("#cpfAss").value = "";
     if (perfil.unidade === "TODAS"){ $("#unidade").value = ""; $("#uhint").textContent = "A unidade é preenchida pelos 2 primeiros dígitos do pedido."; }
   } catch(e){ err(/permission/i.test(String(e && (e.code || e.message))) ? "O banco recusou o link. Verifique se as regras novas (regras-database.json) foram publicadas no Firebase." : "Não foi possível gerar o link: " + msgErro(e)); }
-  delete b.dataset.ocupado; b.disabled = !pode("gerar"); b.innerHTML = `${ICON.link} Gerar link`;
+  delete b.dataset.ocupado; b.disabled = !pode("gerar"); b.innerHTML = `${ICON.link} Gerar link`; fimCarga();
 }
 
 /* ---------- Histórico do dia (embaixo do Gerar link) ----------
@@ -970,8 +987,9 @@ async function acaoTermo(e, lista, depois){
   }
   if (act === "ver") return abrirRastreio(token, depois);
   if (act === "dl"){
-    b.disabled = true;
+    b.disabled = true; mostrarCarga("Preparando o PDF assinado…");
     try { await baixarAssinado(token); } catch(err){ registrarErro("PDF assinado", err); toast("Não foi possível gerar o PDF: " + msgErro(err), true); }
+    finally { fimCarga(); }
     b.disabled = false;
   }
 }
@@ -1022,7 +1040,7 @@ async function atualizarRastreio(){
   $("#rsCancela").onclick = async () => {
     const b = $("#rsCancela");
     if (!b.classList.contains("armado")){ b.classList.add("armado"); b.textContent = "Clique de novo para cancelar"; setTimeout(() => { if (b.isConnected){ b.classList.remove("armado"); b.innerHTML = `${ICON.x} Cancelar este link`; } }, 4000); return; }
-    b.disabled = true;
+    b.disabled = true; mostrarCarga("Cancelando o link…");
     try {
       await db.ref().update({
         ["termos/" + token + "/publico/status"]: "CANCELADO",
@@ -1031,6 +1049,7 @@ async function atualizarRastreio(){
       auditar("LINK_CANCELADO", {token, pedido: p.pedido, unidade: p.unidade});
       toast("Link cancelado"); if (rastreioDepois) rastreioDepois(); atualizarRastreio();
     } catch(err){ toast("Não foi possível cancelar: " + msgErro(err), true); b.disabled = false; }
+    finally { fimCarga(); }
   };
 }
 
@@ -1126,7 +1145,7 @@ function confirmar({titulo, sub, texto, aviso = "", botao, acao, icone = ICON.li
   $("[data-volta]", j.corpo).onclick = j.fechar;
   $("[data-ok]", j.corpo).onclick = async e => {
     const b = e.currentTarget; b.disabled = true;
-    try { if (await acao()) return j.fechar(); }
+    try { if (await comCarga(icone === ICON.lixo ? "Apagando…" : "Salvando…", acao)) return j.fechar(); }
     catch(err){ $(".err", j.corpo).textContent = "Não foi possível concluir: " + msgErro(err); }
     b.disabled = false;
   };
@@ -1170,8 +1189,8 @@ function telaConfiguracoes(){
   sub[2]();
   pintarPedidos();
 }
-async function salvarConfig(gravar, ok, detalhe, evento = "CONFIG_SALVA"){
-  try { await gravar(); auditar(evento, {}, detalhe); toast(ok); return true; }
+async function salvarConfig(gravar, ok, detalhe, evento = "CONFIG_SALVA", carregando = "Salvando…"){
+  try { await comCarga(carregando, gravar); auditar(evento, {}, detalhe); toast(ok); return true; }
   catch(e){ toast("Não foi possível salvar: " + msgErro(e), true); return false; }
 }
 
@@ -1341,9 +1360,10 @@ function abrirUsuario(uid){
       const s = $("#uNs1").value, b = $("#uNsOk"), err = m => { $("#uNsErr").textContent = m; };
       if (!senhaForte(s)) return err(REGRA_SENHA);
       if (s !== $("#uNs2").value) return err("As duas senhas não são iguais.");
-      err(""); b.disabled = true; b.textContent = "Salvando…";
+      err(""); b.disabled = true; b.textContent = "Salvando…"; mostrarCarga("Salvando a nova senha…");
       try { await novaSenhaPara(u, s); toast("Nova senha definida para " + u.usuario); j.fechar(); }
       catch(e){ err(erroAuth(e)); b.disabled = false; b.innerHTML = `${ICON.ok} Salvar nova senha`; }
+      finally { fimCarga(); }
     };
   };
 }
@@ -1474,7 +1494,7 @@ function formUsuario(u, pedido = null){
     }
     const resumo = `${unidade} · ${perf} · ${ativo ? "ativo" : "inativo"} · termos: ${termos ? Object.keys(termos).join(", ") : "todos"}`;
     if (pedido){   // a conta já existe: cria o registro do usuário e fecha o pedido, numa gravação só
-      err(""); b.disabled = true; b.textContent = "Autorizando…";
+      err(""); b.disabled = true; b.textContent = "Autorizando…"; mostrarCarga("Autorizando o acesso…");
       try {
         const l = (await db.ref(chaveLogin(pedido.usuario)).once("value")).val();
         if (l && l.uid !== pedido.uid){ err("Este nome de usuário já está em uso por outra pessoa. Recuse este pedido."); b.disabled = false; b.innerHTML = rotulo; return; }
@@ -1485,13 +1505,14 @@ function formUsuario(u, pedido = null){
         auditar("USUARIO_SALVO", {}, `cadastro autorizado: ${pedido.usuario} · ${resumo}`);
         toast("Acesso de " + pedido.usuario + " liberado"); j.fechar();
       } catch(e){ err("Não foi possível autorizar: " + msgErro(e)); b.disabled = false; b.innerHTML = rotulo; }
+      finally { fimCarga(); }
       return;
     }
     if (novo){
       const usuario = normUsuario($("#fuUsr").value), senha = $("#fuSenha").value;
       if (!usuarioValido(usuario)) return err("Usuário inválido. Use 3 a 30 letras minúsculas, números, ponto, traço ou _.");
       if (!senhaForte(senha)) return err(REGRA_SENHA);
-      err(""); b.disabled = true; b.textContent = "Cadastrando…";
+      err(""); b.disabled = true; b.textContent = "Cadastrando…"; mostrarCarga("Cadastrando o usuário…");
       try {
         if ((await db.ref(chaveLogin(usuario)).once("value")).exists()) throw {code: "auth/email-already-in-use"};
         const {uid, versao, email} = await criarContaAuth(usuario, proximaVersao(usuario), senha);
@@ -1500,14 +1521,16 @@ function formUsuario(u, pedido = null){
         auditar("USUARIO_SALVO", {}, `novo: ${usuario} · ${resumo}`);
         toast("Usuário " + usuario + " cadastrado"); j.fechar();
       } catch(e){ err(/email-already-in-use/.test(e && e.code || "") ? "Já existe um usuário com esse nome. Escolha outro." : erroAuth(e)); b.disabled = false; b.innerHTML = rotulo; }
+      finally { fimCarga(); }
       return;
     }
-    err(""); b.disabled = true; b.textContent = "Salvando…";
+    err(""); b.disabled = true; b.textContent = "Salvando…"; mostrarCarga("Salvando o usuário…");
     try {
       await db.ref("usuarios/" + u.uid).update({nome, unidade, perfil: perf, ativo, termos});
       auditar("USUARIO_SALVO", {}, `${u.usuario} · ${resumo}`);
       toast("Usuário " + u.usuario + " atualizado"); j.fechar();
     } catch(e){ err("Não foi possível salvar: " + msgErro(e)); b.disabled = false; b.textContent = rotulo; }
+    finally { fimCarga(); }
   };
 }
 /* Apagar: a conta perde o acesso e sai da lista; o registro fica (o histórico aponta para ele)
@@ -1779,7 +1802,7 @@ function formTermo(raiz, base, janela){
       if (base.padrao){ ups["config/geral/termoPadraoAtivo"] = false; ups["config/geral/termoPadraoRemovido"] = rem; }
       else { ups["modelos/" + base.id + "/ativo"] = false; ups["modelos/" + base.id + "/removido"] = rem; }
     }
-    const feito = await salvarConfig(() => db.ref().update(ups), base ? `Versão ${versao} salva` : "Termo cadastrado", base ? `versão ${versao} de ${base.id}: ${nome}` : "novo: " + nome, "TERMO_SALVO");
+    const feito = await salvarConfig(() => db.ref().update(ups), base ? `Versão ${versao} salva` : "Termo cadastrado", base ? `versão ${versao} de ${base.id}: ${nome}` : "novo: " + nome, "TERMO_SALVO", "Enviando o termo…");
     if (!naTela()) return;
     if (feito){ if (janela) janela.fechar(); else location.hash = "configuracoes/termos/cadastrados"; }
     else { b.disabled = false; b.textContent = rotulo; }
@@ -1958,7 +1981,7 @@ async function carregarDash(){
     dadosDash = d; desenharDash(d);
     $("#dupd").textContent = "Atualizado às " + fmtHora(Date.now());
   } catch(e){ el.innerHTML = `<p class="vazio erro">${esc(msgErro(e))}</p>`; }
-  finally { if ($("#dash")) $("#dash").classList.remove("carregando"); }
+  finally { if ($("#dash")) $("#dash").classList.remove("carregando"); fimCarga(); }
 }
 
 function calcularDash(regs, de, ate){

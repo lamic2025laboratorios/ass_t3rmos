@@ -59,12 +59,33 @@ const TZ = "America/Fortaleza";
 /* ================== Utilidades ================== */
 const $ = (s, r = document) => r.querySelector(s);
 
-/* Tela de carregamento (#carga no HTML): some com um esmaecer quando a primeira tela fica pronta */
-function fimCarga(){
-  const c = document.getElementById("carga"); if (!c || c.classList.contains("sai")) return;
-  c.classList.add("sai"); setTimeout(() => c.remove(), 400);
+/* Tela de carregamento (#carga no HTML), azul, em dois jeitos:
+   completa (azul sólido): ao abrir a página, entrar, sair e assinar;
+   leve (azul translúcido por cima da tela): trocar de tela, salvar, enviar e conferir.
+   mostrarCarga() abre (ou só troca o texto, se já estiver aberta); fimCarga() fecha.
+   Fica no mínimo um instante na tela, para não piscar. */
+let cargaAtiva = true, cargaDesde = 0, cargaMin = 0, cargaSai = null;
+let cargaFalha = setTimeout(() => fimCarga(true), 20000);   // se algo travar, a página não fica presa atrás dela
+function mostrarCarga(texto = "Carregando…", leve = true){
+  const c = document.getElementById("carga"); if (!c) return;
+  clearTimeout(cargaSai); clearTimeout(cargaFalha);
+  c.querySelector("p").textContent = texto;
+  if (c.classList.contains("sai")){ c.classList.toggle("leve", leve); cargaDesde = performance.now(); cargaMin = leve ? 350 : 700; }
+  else if (!leve) c.classList.remove("leve");   // já aberta: pode passar de leve para completa, nunca o contrário
+  c.classList.remove("sai"); cargaAtiva = true;
+  cargaFalha = setTimeout(() => fimCarga(true), 20000);
 }
-setTimeout(fimCarga, 20000);   // se algo travar, a página não fica presa atrás dela
+function fimCarga(agora = false){
+  const c = document.getElementById("carga"); cargaAtiva = false;
+  if (!c || c.classList.contains("sai")) return;
+  clearTimeout(cargaSai);
+  cargaSai = setTimeout(() => { c.classList.add("sai"); clearTimeout(cargaFalha); }, agora ? 0 : Math.max(0, cargaDesde + cargaMin - performance.now()));
+}
+/* Roda fn com a tela leve aberta. Se ela já estava aberta por outra ação, não fecha no fim */
+async function comCarga(texto, fn, leve = true){
+  const ja = cargaAtiva; if (!ja) mostrarCarga(texto, leve);
+  try { return await fn(); } finally { if (!ja) fimCarga(); }
+}
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const digits = s => String(s || "").replace(/\D/g, "");
 const nomeUnidade = c => { const u = UNIDADES.find(x => x[0] === c); return u ? `${u[0]} – ${u[1]}` : (c || "—"); };

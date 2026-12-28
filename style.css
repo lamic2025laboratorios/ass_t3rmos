@@ -5,15 +5,20 @@
 body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg);line-height:1.45}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
-/* Tela de carregamento (as duas páginas): fica por cima de tudo até o JS chamar fimCarga() */
-.carga{position:fixed;inset:0;z-index:4000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#fff;transition:opacity .35s ease,visibility .35s ease}
+/* Tela de carregamento (as duas páginas), azul: fica por cima de tudo até o JS chamar fimCarga().
+   Completa: azul sólido. Leve (.leve): azul translúcido, a tela de baixo continua aparecendo. */
+.carga{position:fixed;inset:0;z-index:4000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:linear-gradient(160deg,var(--navy) 0%,var(--navy2) 100%);transition:opacity .3s ease,visibility .3s ease}
+.carga.leve{background:rgba(11,42,91,.55);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px)}
 .carga.sai{opacity:0;visibility:hidden;pointer-events:none}
 .carga-anel{position:relative;width:132px;height:132px;display:grid;place-items:center}
-.carga-anel::before{content:"";position:absolute;inset:0;border-radius:50%;border:3px solid var(--light);border-top-color:var(--navy);animation:cargaGira 1s linear infinite}
-.carga-anel img{width:84px;height:84px;object-fit:contain;animation:cargaPulsa 1.6s ease-in-out infinite}
-.carga p{margin:0;color:var(--navy);font:600 14.5px/1.3 Inter,system-ui,sans-serif;letter-spacing:.2px}
+.carga-anel::before{content:"";position:absolute;inset:0;border-radius:50%;border:3px solid rgba(255,255,255,.22);border-top-color:#fff;animation:cargaGira 1s linear infinite}
+.carga-anel img{width:104px;height:104px;padding:12px;border-radius:50%;background:#fff;object-fit:contain;animation:cargaPulsa 1.6s ease-in-out infinite}
+.carga p{margin:0;color:#fff;font:600 14.5px/1.3 Inter,system-ui,sans-serif;letter-spacing:.2px}
+.carga.leve .carga-anel{width:96px;height:96px}
+.carga.leve .carga-anel img{width:76px;height:76px;padding:9px}
+.carga.leve p{text-shadow:0 1px 3px rgba(0,0,0,.4)}
 @keyframes cargaGira{to{transform:rotate(360deg)}}
-@keyframes cargaPulsa{50%{transform:scale(.94);opacity:.85}}
+@keyframes cargaPulsa{50%{transform:scale(.94)}}
 header.top{background:var(--navy);color:#fff;padding:12px 22px;display:flex;align-items:center;gap:14px}
 .logo{font-weight:800;font-size:22px;letter-spacing:1px}
 .logo small{display:block;font-weight:500;font-size:10px;letter-spacing:2.5px;opacity:.8;margin-top:-3px}
@@ -294,7 +299,7 @@ input[aria-invalid=true]{border-color:var(--bad)}
 .aviso-priv .termo{max-height:50vh;overflow:auto;margin-top:6px}
 
 /* ---------- Telas pequenas, tablets e celular deitado ---------- */
-.toast{z-index:3001;max-width:calc(100vw - 32px)}
+.toast{z-index:4001;max-width:calc(100vw - 32px)}   /* acima da tela de carregamento: o aviso de "salvo" aparece nítido */
 .wrap.paciente{max-width:860px}
 img,canvas,iframe{max-width:100%}
 @media(max-width:600px){

@@ -153,7 +153,7 @@ async function iniciar(){
     const err = m => { $("#senhaErr").textContent = m; }, b = $("#entrar"), codigo = $("#senha").value;
     if (b.disabled) return;
     if (codigo.length !== 5) return err("O token tem 5 letras e números.");
-    err(""); b.disabled = true; b.textContent = "Conferindo…";
+    err(""); b.disabled = true; b.textContent = "Conferindo…"; mostrarCarga("Conferindo o token…");
     try {
       const r = await abrirSessao(token, codigo);
       if (r.p){ registrarEvento(token, "TOKEN_OK", ""); return await telaTermo(token, r.p, r.sessao); }
@@ -167,7 +167,7 @@ async function iniciar(){
       registrarErro("acesso", x);
       try { if (linkEncerrado(await situacao(token), token)) return; } catch(_){}
       err(semPermissao(x) ? "Não foi possível conferir o token. Tente de novo." : msgErro(x));
-    } finally { b.disabled = false; b.textContent = "Acessar o termo"; }
+    } finally { b.disabled = false; b.textContent = "Acessar o termo"; fimCarga(); }
   };
 }
 
@@ -220,7 +220,7 @@ async function telaTermo(token, p, sessao){
     const cpf = maskCPF($("#cpf").value);
     if (cpf !== cpfConferido){
       if (b.disabled) return;
-      b.disabled = true; b.textContent = "Conferindo o CPF…";
+      b.disabled = true; b.textContent = "Conferindo o CPF…"; mostrarCarga("Conferindo o CPF…");
       try {
         const r = await conferirCpf(token, cpf, sessao);
         if (!r.ok){
@@ -234,7 +234,7 @@ async function telaTermo(token, p, sessao){
         registrarErro("CPF", e);
         try { if (linkEncerrado(await situacao(token), token)) return; } catch(_){}
         return marcar("#cpf", "Não foi possível conferir o CPF. Tente de novo.");
-      } finally { b.disabled = false; b.textContent = "Avançar"; }
+      } finally { b.disabled = false; b.textContent = "Avançar"; fimCarga(); }
     }
     etapa(2);
   };
@@ -264,6 +264,7 @@ async function telaTermo(token, p, sessao){
     if (!$("#aceite").checked) return err("Marque a confirmação de que leu e concorda com o termo.");
     if (!doSistema && !$("#aceitePriv").checked) return err("Marque a confirmação de que leu e concorda com o Aviso de Privacidade.");
     err(""); const b = $("#assinar"); enviando = b.disabled = true; b.textContent = "Assinando…";
+    mostrarCarga("Registrando a assinatura…", false);   // fecha na tela de sucesso (aviso) ou no erro
     try {
       let ip = "não identificado";
       try { const ac = new AbortController(); setTimeout(() => ac.abort(), 3500); ip = (await (await fetch("https://api.ipify.org?format=json", {signal: ac.signal})).json()).ip || ip; } catch(e){}
@@ -271,11 +272,11 @@ async function telaTermo(token, p, sessao){
       const r = Object.assign({}, p, {cpf: maskCPF(cpf), nascimento: nasc, assinatura: pad.png(), assinadoEm: Math.round(agoraServidor()),
         ip: String(ip).slice(0, 60), dispositivo: navigator.userAgent.slice(0, 400), hashModelo});
       r.hash = await sha256([hashModelo, r.id, r.pedido, r.unidade, digits(cpf), nasc, r.assinadoEm, r.ip, r.assinatura].join("|"));
-      b.textContent = "Gerando o PDF…";
+      b.textContent = "Gerando o PDF…"; mostrarCarga("Gerando o termo assinado…", false);
       const bytes = await gerarPdfAssinado(r, m, mod.bytes);
       const hashPdf = await sha256(bytes);
       const copia = await gerarPdfAssinado(r, m, mod.bytes, true);   // via do paciente: sem a página de registro
-      b.textContent = "Enviando…";
+      b.textContent = "Enviando…"; mostrarCarga("Enviando a assinatura…", false);
       const chaveAud = db.ref("auditoria").push().key;
       const enviar = () => db.ref().update({            // grava tudo de uma vez: ou tudo, ou nada
         ["termos/" + token + "/publico/status"]: "ASSINADO",
@@ -291,6 +292,7 @@ async function telaTermo(token, p, sessao){
       try { db.goOffline(); } catch(e){}  // libera a conexão (o plano gratuito tem limite de conexões simultâneas)
       concluido(r, copia);
     } catch(e){
+      fimCarga();
       registrarErro("assinatura", e);
       registrarEvento(token, "ASSINATURA_FALHOU", String((e && (e.code || e.name)) || "erro").slice(0, 60));
       if (semPermissao(e)){ try { if (linkEncerrado(await situacao(token), token)) return; } catch(_){} }
