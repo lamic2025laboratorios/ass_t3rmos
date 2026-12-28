@@ -360,12 +360,23 @@ body.sig-cheia{overflow:hidden}
 /* ---------- Token de acesso do paciente ---------- */
 .campo-senha{font-size:26px;font-weight:700;letter-spacing:.35em;text-align:center;text-transform:uppercase}
 .senha-pac{margin:12px 0;font-size:14px}
+.aviso-teste{margin:6px 0 0;color:var(--pend)}
+/* Paciente: tentativas que restam e horário-limite do link */
+.login .validade{margin:-4px 0 14px;padding:9px 12px;border-radius:10px;background:var(--pendbg);color:var(--pend);font-weight:600}
+.login .validade:empty,.vence:empty{display:none}
+/* reCAPTCHA: o selo flutuante do Google fica escondido e o aviso exigido aparece no pé da página */
+.grecaptcha-badge{visibility:hidden}
+.rc-aviso{max-width:520px;margin:4px auto 22px;padding:0 16px;font-size:11.5px;line-height:1.5;text-align:center;color:var(--mut)}
+.rc-aviso a,.rc-login a{color:inherit;font-weight:600}
+.rc-login{margin-top:6px}
+.vence{margin:0 0 14px;padding:10px 14px;border-radius:12px;background:var(--pendbg);color:var(--pend);font-size:14px;font-weight:600;text-align:center}
 .senha-pac b{display:inline-block;margin-left:4px;padding:4px 12px;border-radius:8px;background:var(--light);color:var(--navy);font-size:20px;letter-spacing:.18em}
 
 /* ---------- Etiquetas de status ---------- */
 .st.pend{background:#E3EEFF;color:#1D4ED8}
 .st.ok{background:#DCF5E6;color:#15803D}
 .st.exp{background:#ECEEF1;color:#5B6472}
+.st.blq{background:#F1EAFE;color:#6D28D9}
 .st.can{background:#FDE4E4;color:#B42318}
 
 /* ---------- Histórico embaixo do Gerar link: até 5 linhas, depois rola ---------- */
@@ -536,7 +547,7 @@ small.bloco{display:block;margin-top:2px}
 .perm-leg .cad{margin:0}
 
 /* ---------- Dados: cartões do topo (clique filtra o status) ---------- */
-.cfg-nums{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.cfg-nums{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-bottom:16px}
 .kpi2{--k:#0B2A5B;--kb:#E3E9F6;position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto auto;column-gap:12px;align-items:center;min-width:0;padding:14px 14px 14px 18px;border:1px solid #e3e6ef;border-radius:14px;background:#fff;color:var(--ink);font-weight:400;text-align:left;overflow:hidden;box-shadow:0 1px 3px rgba(15,23,48,.05);transition:border-color .15s,box-shadow .15s,transform .15s}
 .kpi2::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--k)}
 .kpi2:hover{background:#fff;box-shadow:0 8px 20px rgba(15,23,48,.09);transform:translateY(-1px)}
@@ -550,6 +561,7 @@ small.bloco{display:block;margin-top:2px}
 .kpi2.ok{--k:#15803D;--kb:#DCF5E6}
 .kpi2.pend{--k:#1D4ED8;--kb:#E3EEFF}
 .kpi2.exp{--k:#5B6472;--kb:#ECEEF1}
+.kpi2.blq{--k:#6D28D9;--kb:#F1EAFE}
 .kpi2.can{--k:#B42318;--kb:#FDE4E4}
 @container (max-width:1100px){.cfg-nums{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @container (max-width:900px){.perfis{grid-template-columns:minmax(0,1fr)}}

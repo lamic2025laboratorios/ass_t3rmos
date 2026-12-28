@@ -33,6 +33,7 @@
   <form class="card login" id="fEntrada" novalidate>
     <h2>Digite o token de acesso</h2>
     <p class="hint">São 5 letras e números. O token está na mensagem que o Laboratório LAMIC enviou com este link.</p>
+    <p class="hint validade" id="validade"></p>
     <label>Token de acesso <input id="senha" class="campo-senha" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="senhaErr"></label>
     <div class="err" id="senhaErr" role="alert"></div>
     <button class="full" id="entrar">Acessar o termo</button>
@@ -41,6 +42,7 @@
 
 <main class="wrap narrow paciente" id="tTermo" hidden>
   <ol class="etapas"><li id="et1" aria-current="step"><b>1</b>Ler o termo</li><li id="et2"><b>2</b>Assinar</li></ol>
+  <p class="vence" id="venceEm"></p>
   <section class="card" id="ler">
     <h2 class="ttl" id="titulo" tabindex="-1"></h2>
     <div class="visor" id="visor"><p class="vazio">Carregando o termo…</p></div>
@@ -67,6 +69,7 @@
     <button id="assinar" class="full" disabled>Assinar</button>
   </section>
 </main>
+<p class="rc-aviso" hidden>Protegido pelo reCAPTCHA. Valem a <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Política de Privacidade</a> e os <a href="https://policies.google.com/terms" target="_blank" rel="noopener">Termos de Serviço</a> do Google.</p>
 
 <!-- Texto do termo exibido ao paciente no celular (mesmo conteúdo do PDF) -->
 <template id="termoBody">

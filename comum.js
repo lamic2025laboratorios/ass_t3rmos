@@ -7,6 +7,17 @@
    =================================================================== */
 "use strict";
 
+/* Proteção contra clickjacking: o GitHub Pages não envia o cabeçalho X-Frame-Options, então a própria
+   página se recusa a abrir dentro de um site de outro endereço (moldura do próprio sistema é aceita) */
+(function(){
+  let deFora;
+  try { deFora = window.top !== window.self && window.top.location.origin !== location.origin; } catch(e){ deFora = true; }
+  if (!deFora) return;
+  document.documentElement.style.display = "none";
+  try { window.top.location.href = location.href; } catch(e){}
+  throw new Error("página aberta dentro de outro site");
+})();
+
 /* ================== CONFIGURAÇÃO ================== */
 const CONFIG = {
   // Configuração do app web "Termos LAMIC" (Console do Firebase → Configurações do projeto → Seus apps)
@@ -22,9 +33,10 @@ const CONFIG = {
   // Endereço público do sistema, usado nos links enviados ao paciente.
   // Ex.: "https://laboratoriolamic.github.io/Dados/termos/"  ·  Vazio = usa o endereço atual
   LINK_BASE: "",
-  VALIDADE_HORAS: 24,     // horas para o paciente assinar (as regras do banco também limitam a 24 h)
+  VALIDADE_MIN: 60,       // minutos para o paciente assinar (as regras do banco também limitam a 60 min)
   INATIVIDADE_MIN: 120,    // minutos parado até o painel sair sozinho
-  // App Check: chave do SITE do reCAPTCHA v3 (é pública; a chave SECRETA vai só no console do Firebase). Vazio = desligado
+  // App Check: ID da chave do Google Cloud Fraud Defense (antigo reCAPTCHA Enterprise), criada no mesmo projeto
+  // do Firebase. É pública: não tem chave secreta. O reCAPTCHA v3 clássico foi descontinuado no App Check. Vazio = desligado
   RECAPTCHA_CHAVE: "",
   EMULADOR: false         // true só para testes locais com o Firebase Emulator
 };
@@ -143,11 +155,18 @@ const ICON = {
 
 /* ================== Firebase ================== */
 let auth = null, db = null, offsetServidor = 0, firebaseOk = false;
+const comRecaptcha = () => !!(CONFIG.RECAPTCHA_CHAVE && window.firebase && firebase.appCheck && firebase.appCheck.ReCaptchaEnterpriseProvider);
+/* Aviso que o Google exige quando o selo do reCAPTCHA não aparece */
+const AVISO_RECAPTCHA = 'Protegido pelo reCAPTCHA. Valem a <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Política de Privacidade</a> e os <a href="https://policies.google.com/terms" target="_blank" rel="noopener">Termos de Serviço</a> do Google.';
 function iniciarFirebase(){
   if (!window.firebase || !firebase.initializeApp) return false;
   firebase.setLogLevel("silent");                 // o SDK escreveria o endereço dos termos no console
   firebase.initializeApp(CONFIG.firebase);
-  if (CONFIG.RECAPTCHA_CHAVE && firebase.appCheck) firebase.appCheck().activate(CONFIG.RECAPTCHA_CHAVE, true);
+  if (comRecaptcha()){
+    firebase.appCheck().activate(new firebase.appCheck.ReCaptchaEnterpriseProvider(CONFIG.RECAPTCHA_CHAVE), true);
+    // o selo flutuante do Google fica escondido (cobria botões no celular); no lugar, o aviso exigido pelo Google
+    document.querySelectorAll(".rc-aviso").forEach(e => { e.hidden = false; });
+  }
   auth = firebase.auth ? firebase.auth() : null; db = firebase.database();
   db.INTERNAL.forceWebSockets();   // a alternativa do SDK depende de scripts de fora, que a CSP bloqueia
   if (CONFIG.EMULADOR){ if (auth) auth.useEmulator("http://127.0.0.1:9099"); db.useEmulator("127.0.0.1", 9000); }
@@ -157,7 +176,9 @@ function iniciarFirebase(){
 const agoraServidor = () => Date.now() + offsetServidor;     // hora do servidor do Firebase (estimada)
 const TS = () => firebase.database.ServerValue.TIMESTAMP;    // carimbo de hora gravado pelo próprio servidor
 const aleatorioHex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, "0")).join("");
-const statusReal = p => (p.status === "PENDENTE" && p.expiraEm < agoraServidor()) ? "EXPIRADO" : p.status;
+const statusReal = p => (p.status === "PENDENTE" && p.expiraEm < agoraServidor()) ? "EXPIRADO" : p.status;   // BLOQUEADO: encerrado por tentativas erradas
+/* Tentativas na página do paciente (as regras do banco têm os mesmos limites) */
+const MAX_TOKEN = 3, MAX_CPF = 3;
 /* Rastreio do termo: cada passo fica em termos/{token}/eventos (o painel mostra no botão do olho) */
 const registrarEvento = (token, tipo, detalhe = "") => db.ref("termos/" + token + "/eventos").push({em: TS(), tipo, detalhe: String(detalhe).slice(0, 200)}).catch(() => {});
 /* Console: só o local e o código do erro, nunca dados do paciente nem o token */

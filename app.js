@@ -383,7 +383,8 @@ async function telaLogin(){
     <button id="entrar" class="au-btn">Entrar</button>
   </form>
   <p class="au-troca">Não tem cadastro? <button type="button" class="au-link" id="irCadastro">Cadastre-se</button></p>
-  <p class="au-lgpd" id="lgpdLogin">Ao entrar, você concorda com os <button type="button" class="au-link" data-doc="termos">Termos de uso</button> e declara estar ciente da <button type="button" class="au-link" data-doc="privacidade">Política de privacidade</button> e do <button type="button" class="au-link" data-doc="cookies">uso de cookies</button>.</p>`);
+  <p class="au-lgpd" id="lgpdLogin">Ao entrar, você concorda com os <button type="button" class="au-link" data-doc="termos">Termos de uso</button> e declara estar ciente da <button type="button" class="au-link" data-doc="privacidade">Política de privacidade</button> e do <button type="button" class="au-link" data-doc="cookies">uso de cookies</button>.</p>
+  ${comRecaptcha() ? `<p class="au-lgpd rc-login">${AVISO_RECAPTCHA}</p>` : ""}`);
   msgLogin = "";
   $("#irCadastro").onclick = telaCadastro;
   const mostrarDesafio = sim => { const novo = sim && $("#desafio").hidden; $("#desafio").hidden = !sim; if (novo) novoDesafio(); };
@@ -775,7 +776,9 @@ function gerarSenha(){
   }
 }
 const mensagemDo = (token, pedido, senha) => `Olá! Aqui é do Laboratório LAMIC. Para seguirmos com o seu atendimento${pedido ? ` (pedido nº ${pedido})` : ""}, leia e assine o Termo de Consentimento pelo link: ${linkDo(token)}`
-  + (senha ? `\n\nUse este token para acessar: ${senha}` : "");
+  + (senha ? `\n\nUse este token para acessar: ${senha}` : "")
+  + `\n\nO link vale por ${CONFIG.VALIDADE_MIN} minutos e abre em um único aparelho: abra e assine no mesmo celular. Se errar ${ERROS_ENCERRAM}, o link é encerrado.`;
+const ERROS_ENCERRAM = MAX_TOKEN === MAX_CPF ? `o token ou o CPF ${MAX_TOKEN} vezes` : `o token ${MAX_TOKEN} vezes ou o CPF ${MAX_CPF} vezes`;
 
 /* ---------- Aba Atendimento ---------- */
 function telaAtendimento(){
@@ -872,7 +875,7 @@ async function gerarLink(){
   err(""); b.disabled = true; b.dataset.ocupado = "1"; b.innerHTML = "Gerando…";
   try {
     const token = aleatorioHex(20), senha = gerarSenha(), id = aleatorioHex(5).toUpperCase(), agora = Math.round(agoraServidor());
-    const publico = {id, modelo, pedido, unidade, criadoEm: TS(), expiraEm: agora + CONFIG.VALIDADE_HORAS * 36e5, status: "PENDENTE"};
+    const publico = {id, modelo, pedido, unidade, criadoEm: TS(), expiraEm: agora + CONFIG.VALIDADE_MIN * 6e4, status: "PENDENTE"};
     if (cfgLiberada) publico.unidadeNome = UNIDADES.find(u => u[0] === unidade)[1];   // o PDF assinado não muda se a unidade for renomeada
     await db.ref("termos/" + token).set({
       uc: unidade + "_" + agora,
@@ -891,9 +894,10 @@ async function gerarLink(){
       <div class="row">
         <button id="cpMsg">${ICON.copy} Copiar mensagem com o token</button>
         <button class="sec" id="cpLink">Copiar só o link</button>
-        <a class="btn sec" href="${esc(link)}" target="_blank" rel="noopener">${ICON.open} Testar como paciente</a>
+        <a class="btn sec" href="${esc(link)}" target="_blank" rel="noopener" title="Só abre a tela do token. Não digite o token aqui: o link abre em um único aparelho e ficaria preso a este computador">${ICON.open} Testar como paciente</a>
       </div>
-      <p class="hint">Cole a mensagem no WhatsApp do paciente. Sem o token ele não abre o termo, e só assina com o CPF informado. O link vale ${CONFIG.VALIDADE_HORAS} horas e só pode ser assinado uma vez.</p></div>`;
+      <p class="hint">Cole a mensagem no WhatsApp do paciente. Sem o token ele não abre o termo, e só assina com o CPF informado. O link vale ${CONFIG.VALIDADE_MIN} minutos, abre em um único aparelho e só pode ser assinado uma vez. Se o paciente errar ${ERROS_ENCERRAM}, o link é encerrado.</p>
+      <p class="hint aviso-teste">Ao testar como paciente, não digite o token: depois de digitado, o link fica preso a este computador e o paciente não consegue mais abrir.</p></div>`;
     $("#cpLink").onclick = async () => { await copiar(link); $("#cpLink").textContent = "Link copiado"; registrarEvento(token, "COPIADO", "só o link, por " + perfil.nome); };
     $("#cpMsg").onclick  = async () => { await copiar(msg);  $("#cpMsg").textContent = "Mensagem copiada"; registrarEvento(token, "COPIADO", "mensagem com token, por " + perfil.nome); };
     $("#pedido").value = ""; $("#cpfAss").value = "";
@@ -937,12 +941,12 @@ function desenharHistorico(flash = new Set()){
 }
 
 /* Status e botões de um termo: usados no Histórico e em Configurações → Dados */
-const ROT_STATUS = {PENDENTE: "pend", ASSINADO: "ok", EXPIRADO: "exp", CANCELADO: "can"};
-const NOME_STATUS = {PENDENTE: "Pendente", ASSINADO: "Assinado", EXPIRADO: "Expirado", CANCELADO: "Cancelado"};
+const ROT_STATUS = {PENDENTE: "pend", ASSINADO: "ok", EXPIRADO: "exp", BLOQUEADO: "blq", CANCELADO: "can"};
+const NOME_STATUS = {PENDENTE: "Pendente", ASSINADO: "Assinado", EXPIRADO: "Expirado", BLOQUEADO: "Bloqueado", CANCELADO: "Cancelado"};
 const tagStatus = t => { const st = statusReal(t.publico); return `<span class="st ${ROT_STATUS[st] || ""}">${esc(NOME_STATUS[st] || st)}</span>`; };
 function statusTermo(t){
   const p = t.publico, st = statusReal(p), c = t.cancelamento;
-  const quando = st === "ASSINADO" ? fmt(p.assinadoEm) : st === "CANCELADO" ? (c ? fmt(c.em) + " · " + c.nome : "") : st === "EXPIRADO" ? "venceu " + fmt(p.expiraEm) : t.abertoEm ? "aberto pelo paciente " + fmt(t.abertoEm) : "ainda não aberto";
+  const quando = st === "ASSINADO" ? fmt(p.assinadoEm) : st === "CANCELADO" ? (c ? fmt(c.em) + " · " + c.nome : "") : st === "EXPIRADO" ? "venceu " + fmt(p.expiraEm) : st === "BLOQUEADO" ? "encerrado por tentativas erradas " + fmt(p.bloqueadoEm) : t.abertoEm ? "aberto pelo paciente " + fmt(t.abertoEm) : "ainda não aberto";
   return `${tagStatus(t)}<br><small>${esc(quando)}</small>`;
 }
 function acoesTermo(t){
@@ -973,7 +977,7 @@ async function acaoTermo(e, lista, depois){
    Junta o que o painel gravou e o que a página do paciente registrou em termos/{token}/eventos */
 const ROT_RASTRO = {
   GERADO: ["Link gerado", "ok"], ABERTO: ["Paciente abriu o link", ""], TOKEN_ERRADO: ["Token incorreto", "erro"], TOKEN_OK: ["Token conferido", "ok"],
-  BLOQUEADO: ["Link bloqueado por excesso de tentativas", "erro"], CPF_ERRADO: ["CPF não conferiu com o informado no atendimento", "erro"], CPF_OK: ["CPF conferido", "ok"],
+  BLOQUEADO: ["Link encerrado por excesso de tentativas", "erro"], OUTRO_APARELHO: ["Tentaram abrir o link em outro aparelho (recusado)", "erro"], CPF_ERRADO: ["CPF não conferiu com o informado no atendimento", "erro"], CPF_OK: ["CPF conferido", "ok"],
   ASSINATURA_FALHOU: ["Tentou assinar, mas não concluiu", "erro"], ASSINADO: ["Termo assinado", "ok"], COPIADO: ["Mensagem copiada", ""], PDF_BAIXADO: ["PDF assinado baixado", ""],
   CANCELADO: ["Link cancelado", "erro"], EXPIRADO: ["Link expirou", "erro"], ABERTO_ANTIGO: ["Paciente abriu o link", ""]
 };
@@ -1000,7 +1004,7 @@ async function atualizarRastreio(){
   if (c) ev.push({em: c.em, tipo: "CANCELADO", detalhe: "por " + c.nome});
   if (st === "EXPIRADO") ev.push({em: p.expiraEm, tipo: "EXPIRADO", detalhe: "sem assinatura"});
   ev.sort((a, b) => (a.em || 0) - (b.em || 0));
-  const fim = st === "ASSINADO" ? ["Assinado em", fmt(p.assinadoEm)] : st === "CANCELADO" ? ["Cancelado em", fmt(c && c.em)] : [st === "EXPIRADO" ? "Venceu em" : "Vence em", fmt(p.expiraEm)];
+  const fim = st === "ASSINADO" ? ["Assinado em", fmt(p.assinadoEm)] : st === "CANCELADO" ? ["Cancelado em", fmt(c && c.em)] : st === "BLOQUEADO" ? ["Encerrado em", fmt(p.bloqueadoEm)] : [st === "EXPIRADO" ? "Venceu em" : "Vence em", fmt(p.expiraEm)];
   const info = [["Pedido", p.pedido || "Sem nº"], ["Documento", p.id], ["Unidade", nomeUnidade(p.unidade)], ["Termo", nomeModelo(p.modelo), "largo"],
     ["Gerado em", fmt(p.criadoEm)], ["Gerado por", t.criadoPor ? t.criadoPor.nome : "—"], fim];
   j.subtitulo(`${p.pedido ? "Pedido " + p.pedido : "Sem nº do pedido"} · Documento ${p.id}`);
@@ -1789,7 +1793,7 @@ function periodoMs(de, ate){
 }
 const camposPeriodo = () => `<input type="date" id="xde" value="${somaDias(hojeISO(), -29)}" aria-label="De"><input type="date" id="xate" value="${hojeISO()}" aria-label="Até">`;
 /* Cartões do topo: [status do filtro, rótulo, cor, ícone] */
-const CARTOES_DADOS = [["", "Gerados", "tot", "file"], ["ASSINADO", "Assinados", "ok", "ok"], ["PENDENTE", "Pendentes", "pend", "relogio"], ["EXPIRADO", "Expirados", "exp", "ampulheta"], ["CANCELADO", "Cancelados", "can", "x"]];
+const CARTOES_DADOS = [["", "Gerados", "tot", "file"], ["ASSINADO", "Assinados", "ok", "ok"], ["PENDENTE", "Pendentes", "pend", "relogio"], ["EXPIRADO", "Expirados", "exp", "ampulheta"], ["BLOQUEADO", "Bloqueados", "blq", "cadeado"], ["CANCELADO", "Cancelados", "can", "x"]];
 const sufixoModelo = m => m.removido ? (m.removido.tipo === "SUBSTITUIDO" ? ` (versão ${m.versao || 1}, antiga)` : " (apagado)") : "";
 function cfgDados(){
   const fixa = perfil.unidade !== "TODAS";
@@ -1886,8 +1890,8 @@ function baixarCsv(nome, cab, linhas){
 const COR = {ger: "#3897BB", ass: "#15803D", pend: "#1D4ED8", exp: "#5B6472", can: "#B42318", grade: "#e7e7e7", eixo: "#c2c2c2", fraco: "#c4cad6",
   tempo: ["#84b9f3", "#519ced", "#257de0", "#1b64be", "#0f4a96"],
   calor: ["#eef1f6", "#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#0f4a96"]};
-const ST_DASH = [["assinados", "Assinados", COR.ass], ["pendentes", "Pendentes", COR.pend], ["expirados", "Expirados", COR.exp], ["cancelados", "Cancelados", COR.can]];
-const FAIXAS_TEMPO = [[15, "Até 15 min"], [60, "15 a 60 min"], [180, "1 a 3 h"], [720, "3 a 12 h"], [Infinity, "12 a 24 h"]];
+const ST_DASH = [["assinados", "Assinados", COR.ass], ["pendentes", "Pendentes", COR.pend], ["expirados", "Expirados ou bloqueados", COR.exp], ["cancelados", "Cancelados", COR.can]];
+const FAIXAS_TEMPO = [[5, "Até 5 min"], [15, "5 a 15 min"], [30, "15 a 30 min"], [60, "30 a 60 min"], [Infinity, "Mais de 1 h"]];   // "mais de 1 h": links antigos, de 24 h
 const SEMANA = [[1, "Seg", "Segunda"], [2, "Ter", "Terça"], [3, "Qua", "Quarta"], [4, "Qui", "Quinta"], [5, "Sex", "Sexta"], [6, "Sáb", "Sábado"], [0, "Dom", "Domingo"]];
 const pct0 = n => Math.round(n * 100) + "%";
 let filtroDash = null, dadosDash = null, dicasDash = [];
@@ -1958,7 +1962,7 @@ function calcularDash(regs, de, ate){
   const diaDe = ms => new Date(ms - 3 * 36e5).toISOString().slice(0, 10);   // dia em UTC-3
   const dias = {}, chaves = [];
   for (let d = de; d <= ate; d += 864e5){ const k = diaDe(d); if (!dias[k]){ dias[k] = {dia: k, gerados: 0, assinados: 0}; chaves.push(k); } }
-  const tot = {gerados: 0, assinados: 0, pendentes: 0, expirados: 0, cancelados: 0};
+  const tot = {gerados: 0, assinados: 0, pendentes: 0, expirados: 0, bloqueados: 0, cancelados: 0};   // expirados inclui os bloqueados
   const porUnidade = {}, porAtendente = {}, tempos = [], pendentes = [], agora = agoraServidor();
   const calor = Array.from({length: 7}, () => Array(24).fill(0));   // [dia da semana][hora], em UTC-3
   regs.forEach(r => {
@@ -1971,8 +1975,8 @@ function calcularDash(regs, de, ate){
     const pa = porAtendente[chaveAt] || (porAtendente[chaveAt] = {atendente: nomeAt, gerados: 0, assinados: 0});
     pu.gerados++; pa.gerados++;
     if (st === "ASSINADO"){ tot.assinados++; pu.assinados++; pa.assinados++; if (p.assinadoEm) tempos.push(Math.max(0, (p.assinadoEm - p.criadoEm) / 60000)); }
-    else if (st === "PENDENTE"){ tot.pendentes++; pu.pendentes++; pendentes.push({pedido: p.pedido, unidade: un, criadoEm: p.criadoEm, expiraEm: p.expiraEm, criadoPor: nomeAt, horas: Math.round((agora - p.criadoEm) / 36e5)}); }
-    else if (st === "EXPIRADO"){ tot.expirados++; pu.expirados++; }
+    else if (st === "PENDENTE"){ tot.pendentes++; pu.pendentes++; pendentes.push({pedido: p.pedido, unidade: un, criadoEm: p.criadoEm, expiraEm: p.expiraEm, criadoPor: nomeAt}); }
+    else if (st === "EXPIRADO" || st === "BLOQUEADO"){ tot.expirados++; pu.expirados++; if (st === "BLOQUEADO") tot.bloqueados++; }
     else if (st === "CANCELADO"){ tot.cancelados++; pu.cancelados++; }
   });
   tempos.sort((a, b) => a - b);
@@ -1980,7 +1984,7 @@ function calcularDash(regs, de, ate){
   const faixas = FAIXAS_TEMPO.map(([, nome]) => ({nome, n: 0}));
   tempos.forEach(t => faixas[FAIXAS_TEMPO.findIndex(([lim]) => t <= lim)].n++);
   const validos = tot.gerados - tot.cancelados;
-  pendentes.sort((a, b) => b.horas - a.horas);
+  pendentes.sort((a, b) => a.criadoEm - b.criadoEm);   // os mais antigos primeiro
   return {
     totais: tot, validos, taxaAssinatura: validos > 0 ? tot.assinados / validos : null, medianaMinutos: mediana,
     assinadosEm1h: n ? tempos.filter(t => t <= 60).length / n : null, tempoFaixas: faixas, calor,
@@ -2041,7 +2045,7 @@ function desenharDash(d){
       <div class="d-tiles">
         ${tile("file", COR.ger, "Links gerados", num(t.gerados), "no período", '<div class="d-spark" id="dspark"></div>')}
         ${tile("relogio", COR.pend, "Pendentes", num(t.pendentes), "aguardando o paciente")}
-        ${tile("ampulheta", COR.exp, "Expirados e cancelados", num(t.expirados + t.cancelados), `${num(t.expirados)} expirados · ${num(t.cancelados)} cancelados`)}
+        ${tile("ampulheta", COR.exp, "Encerrados sem assinar", num(t.expirados + t.cancelados), `${num(t.expirados - t.bloqueados)} expirados · ${num(t.bloqueados)} bloqueados · ${num(t.cancelados)} cancelados`)}
         ${tile("ok", COR.ass, "Tempo até assinar", duracao(d.medianaMinutos), d.assinadosEm1h == null ? "mediana" : `mediana · ${pct(d.assinadosEm1h)} em até 1 h`)}
       </div>
     </div>
@@ -2062,7 +2066,7 @@ function desenharDash(d){
     <div class="cols2">
       <section class="card d-card">${cab("un", "Por unidade", "Links gerados em cada unidade, pela situação")}${legStatus}
         <div data-graf="un">${graficoUnidades(d)}</div>
-        <div data-tab="un" hidden>${tabela(["Unidade", "Gerados", "Assinados", "Pendentes", "Expirados", "Cancelados", "% assinados"], d.porUnidade.map(x => { const v = x.gerados - x.cancelados;
+        <div data-tab="un" hidden>${tabela(["Unidade", "Gerados", "Assinados", "Pendentes", "Expirados ou bloqueados", "Cancelados", "% assinados"], d.porUnidade.map(x => { const v = x.gerados - x.cancelados;
           return [nomeUnidade(x.unidade), num(x.gerados), num(x.assinados), num(x.pendentes), num(x.expirados), num(x.cancelados), v > 0 ? pct(x.assinados / v) : "—"]; }), [1, 2, 3, 4, 5, 6])}</div></section>
       <section class="card d-card">${cab("at", "Por atendente", "Quem mais gerou links no período")}
         <div data-graf="at">${graficoAtendentes(d)}</div>
@@ -2104,7 +2108,7 @@ function graficoSituacao(d){
   return `<div class="d-seg" role="group" aria-label="Situação dos ${num(t.gerados)} links">${partes.map(([k, nome, cor]) => { const s = t[k] / t.gerados;
       return `<i style="flex:${t[k]};background:${cor}" tabindex="0" aria-label="${nome}: ${num(t[k])} links, ${pct(s)}" data-d="${dica(nome, [[num(t[k]), "links", cor], [pct(s), "do total"]])}"><span>${pct0(s)}</span></i>`; }).join("")}</div>
     <ul class="d-leg">${ST_DASH.map(([k, nome, cor]) => `<li><i class="sw" style="background:${cor}"></i><span>${nome}</span><b>${num(t[k])}</b></li>`).join("")}</ul>
-    <p class="d-nota">Pendentes ainda podem ser assinados até vencer, ${CONFIG.VALIDADE_HORAS} horas depois de gerados.</p>`;
+    <p class="d-nota">Pendentes ainda podem ser assinados até vencer, ${CONFIG.VALIDADE_MIN} minutos depois de gerados. Expirados inclui os links encerrados por tentativas erradas.</p>`;
 }
 
 /* Tempo até assinar: colunas por faixa de tempo, número em cima de cada coluna */

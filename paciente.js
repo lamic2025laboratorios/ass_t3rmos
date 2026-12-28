@@ -27,53 +27,86 @@ function aviso(titulo, texto = "", tipo = "alerta"){   // tipo: alerta, ok ou es
 const semPermissao = e => /permission/i.test(String(e && (e.code || e.message)));
 const LAB = "Peça um novo link ao atendimento do Laboratório LAMIC.";
 
-/* Situação do link: o banco só mostra isto a quem ainda não digitou o token de acesso */
+/* Situação do link: o banco mostra isto a qualquer um, sem revelar o termo nem dados do paciente.
+   "aberto" diz se o token certo já foi digitado (o banco só libera essa leitura nesse caso). */
 async function situacao(token){
   const ler = c => db.ref("termos/" + token + "/" + c).once("value").then(s => s.val());
-  const [status, expiraEm, assinadoEm, tentativas, cpfs] = await Promise.all([
-    ...["publico/status", "publico/expiraEm", "publico/assinadoEm", "acesso/n"].map(ler),
-    ler("conferencia/n").catch(() => null)   // regras antigas não liberam esta leitura: link sem conferência de CPF
+  const pode = c => ler(c).then(() => true, () => false);
+  const [status, expiraEm, assinadoEm, bloqueadoEm, tentativas, cpfs, aberto, cpfOk] = await Promise.all([
+    ...["publico/status", "publico/expiraEm", "publico/assinadoEm"].map(ler),
+    ler("publico/bloqueadoEm").catch(() => null),
+    ...["acesso/n", "conferencia/n"].map(ler),
+    pode("acesso/aberto"), pode("conferencia/ok")
   ]);
-  return {status, expiraEm, assinadoEm, tentativas, cpfs};
+  return {status, expiraEm, assinadoEm, bloqueadoEm, tentativas, cpfs, aberto, cpfOk};
 }
 /* Mostra o aviso certo quando o link não pode mais ser assinado; devolve true se mostrou.
-   Assinado ou vencido, o link fica encerrado: o banco também não entrega mais o termo, nem com o token. */
-const avisoExpirou = expiraEm => aviso("Este link expirou", `O prazo de ${CONFIG.VALIDADE_HORAS} horas para assinar terminou${expiraEm ? " em " + fmt(expiraEm) : ""}. ${LAB}`);
-function linkEncerrado(s){
+   Assinado, vencido, cancelado ou bloqueado, o link fica encerrado: o banco não entrega mais o termo. */
+const avisoExpirou = expiraEm => aviso("Este link expirou", `O prazo de ${CONFIG.VALIDADE_MIN} minutos para assinar terminou${expiraEm ? " em " + fmt(expiraEm) : ""}. ${LAB}`);
+const bloqueado = em => aviso("Link encerrado por segurança", `Houve tentativas erradas demais de token ou de CPF, e este link foi encerrado${em ? " em " + fmt(em) : ""}. Ele não abre mais. ${LAB}`);
+const jaAberto = () => aviso("Este link já foi aberto", "Por segurança, cada link abre em um único aparelho, e este já foi aberto em outro. Se foi você, abra de novo no mesmo celular e no mesmo navegador. Se não foi você, avise o atendimento do Laboratório LAMIC e peça um novo link.");
+function linkEncerrado(s, token){
   const st = s.status && statusReal(s);
   if (!st) aviso("Link inválido", "Não encontramos este termo. " + LAB);
   else if (st === "ASSINADO") aviso("Este termo já foi assinado", `Assinado em ${fmt(s.assinadoEm)}. Por segurança, este link foi encerrado e não abre mais. Se precisar de uma cópia, peça ao atendimento do Laboratório LAMIC.`, "ok");
   else if (st === "EXPIRADO") avisoExpirou(s.expiraEm);
   else if (st === "CANCELADO") aviso("Este link foi cancelado", "Se você ainda precisa assinar, peça um novo link ao atendimento do Laboratório LAMIC.");
+  else if (st === "BLOQUEADO") bloqueado(s.bloqueadoEm);
   else return false;
   $("#tTermo").replaceChildren();   // tira o termo e os dados digitados da página
+  if (token) esquecerSessao(token);
   return true;
 }
-
-/* Token de acesso: cada tentativa é gravada antes da conferência, e as regras do banco param na 10ª.
-   Sem servidor, é isso que impede alguém de testar todas as combinações. Acertar zera a contagem. */
-const MAX_TENTATIVAS = 10;
-async function abrirSessao(token, codigo){   // devolve {p, sessao} ou {restam}
-  const ref = db.ref("termos/" + token + "/acesso"), n = (await ref.child("n").once("value")).val() || 0;
-  if (n >= MAX_TENTATIVAS) return {restam: 0};
-  const sessao = aleatorioHex(20);
-  await ref.set({n: n + 1, codigo, sessao});
-  try {
-    const p = (await db.ref("termos/" + token + "/publico").orderByChild("sessao").endAt(sessao).once("value")).val();   // as regras só liberam com a sessão certa
-    ref.child("n").set(0).catch(() => {});
-    return {p, sessao};
-  } catch(e){ if (!semPermissao(e)) throw e; return {restam: MAX_TENTATIVAS - n - 1}; }
+/* Encerra o link depois de 3 tokens errados ou 5 CPFs que não conferem (o banco confere a contagem) */
+async function encerrar(token, motivo){
+  await registrarEvento(token, "BLOQUEADO", motivo);   // antes de encerrar: depois o banco não aceita mais eventos
+  try { await db.ref("termos/" + token + "/publico").update({status: "BLOQUEADO", bloqueadoEm: TS()}); } catch(e){ registrarErro("encerrar link", e); }
+  esquecerSessao(token);
+  bloqueado(Date.now());
+  $("#tTermo").replaceChildren();   // tira o termo e os dados digitados da página
 }
-const bloqueado = () => aviso("Muitas tentativas", "Por segurança, este link foi bloqueado. " + LAB);
+
+/* Acesso único: o link fica preso à primeira sessão que digitar o token certo. Depois disso o banco
+   não aceita outra tentativa, então outro aparelho não abre o termo, mesmo com o link e o token.
+   A sessão fica guardada só neste navegador (não é dado do paciente), para reabrir aqui mesmo. */
+const chaveSessao = token => "lamic_sessao_" + token;
+function sessaoGuardada(token){
+  try { const v = JSON.parse(localStorage.getItem(chaveSessao(token))); return v && /^[a-f0-9]{40}$/.test(v.s) ? v.s : null; } catch(e){ return null; }
+}
+function guardarSessao(token, sessao, ate){ try { localStorage.setItem(chaveSessao(token), JSON.stringify({s: sessao, ate})); } catch(e){} }
+function esquecerSessao(token){ try { localStorage.removeItem(chaveSessao(token)); } catch(e){} }
+function limparSessoesVencidas(){   // de links de outros dias, já vencidos
+  try { Object.keys(localStorage).filter(k => k.startsWith("lamic_sessao_")).forEach(k => {
+    let v = null; try { v = JSON.parse(localStorage.getItem(k)); } catch(e){}
+    if (!v || !(v.ate > Date.now())) localStorage.removeItem(k);
+  }); } catch(e){}
+}
+const lerTermo = (token, sessao) => db.ref("termos/" + token + "/publico").orderByChild("sessao").endAt(sessao).once("value").then(s => s.val());   // as regras só liberam com a sessão certa
+
+/* Token de acesso: cada tentativa é gravada antes da conferência, e as regras do banco param na 3ª.
+   Sem servidor, é isso que impede alguém de testar todas as combinações. */
+async function abrirSessao(token, codigo){   // devolve {p, sessao}, {restam} ou {ocupado}
+  const ref = db.ref("termos/" + token + "/acesso"), n = (await ref.child("n").once("value")).val() || 0;
+  if (n >= MAX_TOKEN) return {restam: 0};
+  const sessao = aleatorioHex(20);
+  try { await ref.set({n: n + 1, codigo, sessao}); }
+  catch(e){   // o banco recusa nova tentativa quando o token certo já foi digitado em outro aparelho
+    if (semPermissao(e) && (await situacao(token)).aberto) return {ocupado: true};
+    throw e;
+  }
+  try { const p = await lerTermo(token, sessao); guardarSessao(token, sessao, p.expiraEm); return {p, sessao}; }
+  catch(e){ if (!semPermissao(e)) throw e; return {restam: MAX_TOKEN - n - 1}; }
+}
 
 /* CPF de quem assina: o atendimento informou ao gerar o link. Cada conferência é contada no banco
    (no máximo 5), e o banco só confirma quando o CPF é o mesmo. O CPF esperado nunca vem para esta página. */
-const MAX_CPF = 5;
-let confereCpf = false, cpfConferido = "";
-async function conferirCpf(token, cpf){   // devolve {ok} ou {restam}
+let cpfConferido = "";
+async function conferirCpf(token, cpf, sessao){   // devolve {ok} ou {restam}
   const ref = db.ref("termos/" + token + "/conferencia"), n = (await ref.child("n").once("value")).val() || 0;
-  if (n >= MAX_CPF) return {restam: 0};
-  await ref.set({n: n + 1, cpf});
+  if (n >= MAX_CPF){   // as 5 já foram usadas: só segue se a última conferiu (a assinatura ainda confere o CPF no banco)
+    try { await ref.child("ok").once("value"); return {ok: true}; } catch(e){ if (!semPermissao(e)) throw e; return {restam: 0}; }
+  }
+  await ref.set({n: n + 1, cpf, sessao});
   try { await ref.child("ok").once("value"); return {ok: true}; }
   catch(e){ if (!semPermissao(e)) throw e; return {restam: MAX_CPF - n - 1}; }
 }
@@ -90,17 +123,26 @@ async function iniciar(){
   if (!firebaseOk) return aviso("Não foi possível carregar a página", "Verifique a sua conexão com a internet e abra o link de novo.");
   const token = location.hash.replace(/^#t=/, "");
   if (!/^[a-f0-9]{40}$/.test(token)) return aviso("Link inválido", "Este link está incompleto ou foi alterado. " + LAB);
+  limparSessoesVencidas();
   let s;
   try { s = await situacao(token); } catch(e){ return aviso("Não foi possível abrir o termo", msgErro(e)); }
-  if (linkEncerrado(s)) return;
-  registrarEvento(token, "ABERTO", aparelho());
-  confereCpf = s.cpfs !== null;
-  if (s.cpfs >= MAX_CPF) return bloqueado();
-  if (s.tentativas === null){   // link gerado antes de existir o token de acesso
-    try { return await telaTermo(token, (await db.ref("termos/" + token + "/publico").once("value")).val(), null, ""); }
-    catch(e){ return aviso("Não foi possível abrir o termo", msgErro(e)); }
+  if (linkEncerrado(s, token)) return;
+  if (s.tentativas === null || s.cpfs === null) return aviso("Link inválido", "Este link é de uma versão antiga do sistema. " + LAB);
+  if (!s.aberto && s.tentativas >= MAX_TOKEN) return encerrar(token, `${MAX_TOKEN} tokens incorretos`);
+  if (s.cpfs >= MAX_CPF && !s.cpfOk) return encerrar(token, `${MAX_CPF} CPFs que não conferem`);
+  if (s.aberto){   // o token certo já foi digitado: só a mesma sessão (este aparelho) continua
+    const sessao = sessaoGuardada(token);
+    if (sessao){
+      try { const p = await lerTermo(token, sessao); if (p) return await telaTermo(token, p, sessao); }
+      catch(e){ if (!semPermissao(e)) return aviso("Não foi possível abrir o termo", msgErro(e)); }
+    }
+    esquecerSessao(token);
+    registrarEvento(token, "OUTRO_APARELHO", aparelho());
+    return jaAberto();
   }
-  if (s.tentativas >= MAX_TENTATIVAS) return bloqueado();
+  registrarEvento(token, "ABERTO", aparelho());
+  const restam = MAX_TOKEN - (s.tentativas || 0);
+  $("#validade").textContent = `Você tem ${restam === 1 ? "1 tentativa" : restam + " tentativas"}. O link vale até ${fmtHora(s.expiraEm)} e abre em um único aparelho: use este mesmo celular até assinar.`;
   mostrarTela("tEntrada"); $("#senha").focus();
   $("#senha").oninput = e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5); $("#senhaErr").textContent = ""; };
   $("#fEntrada").onsubmit = async e => {
@@ -111,20 +153,22 @@ async function iniciar(){
     err(""); b.disabled = true; b.textContent = "Conferindo…";
     try {
       const r = await abrirSessao(token, codigo);
-      if (r.p){ registrarEvento(token, "TOKEN_OK", ""); return await telaTermo(token, r.p, r.sessao, codigo); }
-      if (!r.restam){ registrarEvento(token, "BLOQUEADO", "10 tokens incorretos"); return bloqueado(); }
+      if (r.p){ registrarEvento(token, "TOKEN_OK", ""); return await telaTermo(token, r.p, r.sessao); }
+      if (r.ocupado){ registrarEvento(token, "OUTRO_APARELHO", aparelho()); return jaAberto(); }
+      if (!r.restam) return await encerrar(token, `${MAX_TOKEN} tokens incorretos`);
       registrarEvento(token, "TOKEN_ERRADO", `restam ${r.restam}`);
-      err(`Token incorreto. Confira a mensagem do laboratório. ${r.restam === 1 ? "Resta 1 tentativa." : `Restam ${r.restam} tentativas.`}`);
+      err(`Token incorreto. Confira a mensagem do laboratório. ${r.restam === 1 ? "Resta 1 tentativa: se errar de novo, o link é encerrado." : `Restam ${r.restam} tentativas.`}`);
+      $("#validade").textContent = `${r.restam === 1 ? "Resta 1 tentativa" : "Restam " + r.restam + " tentativas"}. O link vale até ${fmtHora(s.expiraEm)}.`;
       $("#senha").select();
     } catch(x){
       registrarErro("acesso", x);
-      try { if (linkEncerrado(await situacao(token))) return; } catch(_){}
+      try { if (linkEncerrado(await situacao(token), token)) return; } catch(_){}
       err(semPermissao(x) ? "Não foi possível conferir o token. Tente de novo." : msgErro(x));
     } finally { b.disabled = false; b.textContent = "Acessar o termo"; }
   };
 }
 
-async function telaTermo(token, p, sessao, codigo){
+async function telaTermo(token, p, sessao){
   const mod = await carregarModelo(p.modelo);
   if (!mod) return aviso("Termo indisponível", "Este modelo de termo não está disponível nesta página. Avise o laboratório.");
   const m = mod.m, doSistema = !!MODELOS[p.modelo];
@@ -136,6 +180,7 @@ async function telaTermo(token, p, sessao, codigo){
   $("#menorItem").hidden = !doSistema; $("#privacidade").hidden = doSistema;
   const textoDoAviso = () => $("#termoBody").content.cloneNode(true);
   if (!doSistema){ $("#aceiteNome").textContent = `termo “${m.nome}”`; $("#textoPriv").replaceChildren(textoDoAviso()); }
+  $("#venceEm").textContent = `Assine até ${fmtHora(p.expiraEm)}. Depois desse horário o link vence e não abre mais.`;
   mostrarTela("tTermo");
 
   const visor = $("#visor"), url = urlModelo(p.modelo, mod.bytes);
@@ -146,7 +191,7 @@ async function telaTermo(token, p, sessao, codigo){
   });
   const aceitou = () => $("#aceite").checked && (doSistema || $("#aceitePriv").checked);
   let enviando = false;
-  /* Venceram as 24 h com a página aberta: tira o termo da tela (o banco já recusa a assinatura).
+  /* Venceram os 60 minutos com a página aberta: tira o termo da tela (o banco já recusa a assinatura).
      Se a assinatura estiver sendo enviada, o resultado do envio decide o aviso. */
   setTimeout(() => {
     if (enviando || $("#tTermo").hidden) return;
@@ -170,27 +215,21 @@ async function telaTermo(token, p, sessao, codigo){
     const eCpf = vCpf(), eNasc = vNasc(), b = $("#avancar");
     if (eCpf || eNasc) return $(eCpf ? "#cpf" : "#nasc").focus();
     const cpf = maskCPF($("#cpf").value);
-    if (confereCpf && cpf !== cpfConferido){
+    if (cpf !== cpfConferido){
       if (b.disabled) return;
       b.disabled = true; b.textContent = "Conferindo o CPF…";
       try {
-        let r;
-        try { r = await conferirCpf(token, cpf); }
-        catch(e){   // o link foi aberto em outro aparelho: confere o token de novo e tenta mais uma vez
-          if (!semPermissao(e) || !sessao) throw e;
-          const nova = await abrirSessao(token, codigo); if (!nova.p) throw e;
-          sessao = nova.sessao; r = await conferirCpf(token, cpf);
-        }
+        const r = await conferirCpf(token, cpf, sessao);
         if (!r.ok){
-          if (!r.restam){ registrarEvento(token, "BLOQUEADO", "5 CPFs que não conferem"); return bloqueado(); }
+          if (!r.restam) return await encerrar(token, `${MAX_CPF} CPFs que não conferem`);
           registrarEvento(token, "CPF_ERRADO", `restam ${r.restam}`);
-          marcar("#cpf", `Este não é o CPF informado no atendimento. Confira os números. ${r.restam === 1 ? "Resta 1 tentativa." : `Restam ${r.restam} tentativas.`}`);
+          marcar("#cpf", `Este não é o CPF informado no atendimento. Confira os números. ${r.restam === 1 ? "Resta 1 tentativa: se errar de novo, o link é encerrado." : `Restam ${r.restam} tentativas.`}`);
           return $("#cpf").focus();
         }
         cpfConferido = cpf; registrarEvento(token, "CPF_OK", "");
       } catch(e){
         registrarErro("CPF", e);
-        try { if (linkEncerrado(await situacao(token))) return; } catch(_){}
+        try { if (linkEncerrado(await situacao(token), token)) return; } catch(_){}
         return marcar("#cpf", "Não foi possível conferir o CPF. Tente de novo.");
       } finally { b.disabled = false; b.textContent = "Avançar"; }
     }
@@ -217,7 +256,7 @@ async function telaTermo(token, p, sessao, codigo){
     const err = s => { $("#err").textContent = s; };
     const cpf = $("#cpf").value, nasc = $("#nasc").value, eCpf = vCpf(), eNasc = vNasc();
     if (eCpf || eNasc) return etapa(1);
-    if (confereCpf && maskCPF(cpf) !== cpfConferido) return etapa(1);   // mudou o CPF depois de conferido
+    if (maskCPF(cpf) !== cpfConferido) return etapa(1);   // mudou o CPF depois de conferido
     if (pad.vazio()) return err("Desenhe sua assinatura no quadro.");
     if (!$("#aceite").checked) return err("Marque a confirmação de que leu e concorda com o termo.");
     if (!doSistema && !$("#aceitePriv").checked) return err("Marque a confirmação de que leu e concorda com o Aviso de Privacidade.");
@@ -239,23 +278,19 @@ async function telaTermo(token, p, sessao, codigo){
         ["termos/" + token + "/publico/status"]: "ASSINADO",
         ["termos/" + token + "/publico/assinadoEm"]: r.assinadoEm,
         ["termos/" + token + "/assinatura"]: {cpf: r.cpf, nascimento: nasc, ip: r.ip, dispositivo: r.dispositivo,
-          hashConteudo: r.hash, hashModelo, hashPdf, registradoEm: TS(), ...(sessao ? {sessao} : {})},
+          hashConteudo: r.hash, hashModelo, hashPdf, registradoEm: TS(), sessao},
         ["assinaturas/" + token]: {png: r.assinatura},
         ["auditoria/" + chaveAud]: {em: TS(), evento: "ASSINADO", uid: "paciente", nome: "paciente", token, pedido: p.pedido, unidade: p.unidade, detalhe: "Hash do PDF: " + hashPdf},
         ["termos/" + token + "/eventos/" + chaveAud]: {em: TS(), tipo: "ASSINADO", detalhe: aparelho()}
       });
-      try { await enviar(); }
-      catch(e){   // o link foi aberto em outro aparelho depois: confere o token de novo e tenta mais uma vez
-        if (!sessao || !semPermissao(e)) throw e;
-        const nova = await abrirSessao(token, codigo); if (!nova.p) throw e;
-        sessao = nova.sessao; await enviar();
-      }
+      await enviar();
+      esquecerSessao(token);   // assinado: o link está encerrado
       try { db.goOffline(); } catch(e){}  // libera a conexão (o plano gratuito tem limite de conexões simultâneas)
       concluido(r, copia);
     } catch(e){
       registrarErro("assinatura", e);
       registrarEvento(token, "ASSINATURA_FALHOU", String((e && (e.code || e.name)) || "erro").slice(0, 60));
-      if (semPermissao(e)){ try { if (linkEncerrado(await situacao(token))) return; } catch(_){} }
+      if (semPermissao(e)){ try { if (linkEncerrado(await situacao(token), token)) return; } catch(_){} }
       err(semPermissao(e) ? "O banco não aceitou a assinatura. Recarregue a página e tente de novo." : "Não foi possível concluir: " + msgErro(e));
       enviando = false; b.disabled = !aceitou(); b.textContent = "Assinar";
     }
