@@ -198,6 +198,7 @@ function telaEntrada(conteudo){
 }
 const CARREGANDO_AU = '<p class="au-carregando" role="status">Carregando…</p>';
 function telaConfig(){
+  fimCarga();
   telaEntrada(`<h1 class="au-tit">Não foi possível <span>carregar</span></h1>
     <p class="au-sub">Verifique a conexão com a internet e se os scripts do Firebase estão no <b>index.html</b>. Depois recarregue a página.</p>`);
 }
@@ -369,6 +370,7 @@ async function telaLogin(){
   telaEntrada(CARREGANDO_AU);
   let configurado = true;
   try { configurado = (await db.ref("config/configurado").once("value")).val() === true; } catch(e){}
+  fimCarga();
   if (!configurado) return telaPrimeiroAcesso();
   telaEntrada(`<h1 class="au-oculto">Entrar no Sistema de Termos</h1>
   <form class="au-form" id="fLogin" novalidate>
@@ -634,6 +636,7 @@ function abrirTrocaSenha(obrigatoria){
    ===================================================== */
 let abaAtual = "";
 function telaPainel(aba){
+  fimCarga();
   abaAtual = aba;
   desenharSidebar(aba);
   $("#app").innerHTML = `

@@ -16,13 +16,16 @@ function auditarPaciente(evento, token, p, detalhe = ""){
 }
 
 /* ---------- Telas: aviso, token de acesso e termo ---------- */
-function mostrarTela(id){ ["tAviso", "tEntrada", "tTermo"].forEach(t => { $("#" + t).hidden = t !== id; }); scrollTo(0, 0); }
+function mostrarTela(id, esperando = false){   // esperando: a tela de carregamento continua por cima
+  ["tAviso", "tEntrada", "tTermo"].forEach(t => { $("#" + t).hidden = t !== id; }); scrollTo(0, 0);
+  if (!esperando) fimCarga();
+}
 function aviso(titulo, texto = "", tipo = "alerta"){   // tipo: alerta, ok ou espera
   document.body.classList.remove("sig-cheia");
   $("#avIcone").hidden = tipo === "espera"; $("#avIcone").classList.toggle("alerta", tipo === "alerta");
   $("#avAlerta").toggleAttribute("hidden", tipo !== "alerta"); $("#avOk").toggleAttribute("hidden", tipo !== "ok");
   $("#avTitulo").textContent = titulo; $("#avTexto").textContent = texto; $("#copia").hidden = true;
-  mostrarTela("tAviso"); if (tipo !== "espera") $("#avTitulo").focus({preventScroll: true});
+  mostrarTela("tAviso", tipo === "espera"); if (tipo !== "espera") $("#avTitulo").focus({preventScroll: true});
 }
 const semPermissao = e => /permission/i.test(String(e && (e.code || e.message)));
 const LAB = "Peça um novo link ao atendimento do Laboratório LAMIC.";

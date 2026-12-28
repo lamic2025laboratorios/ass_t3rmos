@@ -7,11 +7,20 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Termo para assinatura - LAMIC</title>
+<!-- Ícone da aba (favicon) e do atalho na tela inicial do celular -->
+<link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+<link rel="icon" type="image/png" sizes="512x512" href="img/icon-512.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@600;700&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="pac">
+<!-- Tela de carregamento: some quando a primeira tela fica pronta (comum.js → fimCarga) -->
+<div class="carga" id="carga" role="status">
+  <div class="carga-anel"><img src="img/icon-512.png" alt="" width="84" height="84"></div>
+  <p>Carregando o termo…</p>
+</div>
 <header class="top">
   <img class="logo-pac" src="img/LAMIC%20BRANCA.png" alt="LAMIC Laboratório">
   <div class="sub">Termo para assinatura</div>

@@ -58,6 +58,13 @@ const TZ = "America/Fortaleza";
 
 /* ================== Utilidades ================== */
 const $ = (s, r = document) => r.querySelector(s);
+
+/* Tela de carregamento (#carga no HTML): some com um esmaecer quando a primeira tela fica pronta */
+function fimCarga(){
+  const c = document.getElementById("carga"); if (!c || c.classList.contains("sai")) return;
+  c.classList.add("sai"); setTimeout(() => c.remove(), 400);
+}
+setTimeout(fimCarga, 20000);   // se algo travar, a página não fica presa atrás dela
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const digits = s => String(s || "").replace(/\D/g, "");
 const nomeUnidade = c => { const u = UNIDADES.find(x => x[0] === c); return u ? `${u[0]} – ${u[1]}` : (c || "—"); };
