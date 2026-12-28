@@ -34,7 +34,7 @@ const CONFIG = {
   // Ex.: "https://laboratoriolamic.github.io/Dados/termos/"  ·  Vazio = usa o endereço atual
   LINK_BASE: "",
   VALIDADE_MIN: 60,       // minutos para o paciente assinar (as regras do banco também limitam a 60 min)
-  INATIVIDADE_MIN: 120,    // minutos parado até o painel sair sozinho
+  INATIVIDADE_MIN: 60,     // minutos parado até o painel sair sozinho
   // App Check: ID da chave do Google Cloud Fraud Defense (antigo reCAPTCHA Enterprise), criada no mesmo projeto
   // do Firebase. É pública: não tem chave secreta. O reCAPTCHA v3 clássico foi descontinuado no App Check. Vazio = desligado
   RECAPTCHA_CHAVE: "",

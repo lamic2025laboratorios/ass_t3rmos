@@ -35,6 +35,9 @@
         "apagado": {
           ".validate": "newData.isBoolean()"
         },
+        "criadoEm": {
+          ".validate": "newData.isNumber() && (newData.val() === now || newData.val() === data.val())"
+        },
         "termos": {
           "$familia": {
             ".validate": "$familia.matches(/^([a-f0-9]{16}|lgpd-canais)$/) && newData.val() === true"
@@ -420,7 +423,7 @@
         "em"
       ],
       "$id": {
-        ".write": "!data.exists() && ((auth != null && auth.token.email_verified === true && root.child('usuarios/' + auth.uid + '/ativo').val() === true && newData.child('uid').val() === auth.uid && newData.child('evento').val().matches(/^(LOGIN|LINK_GERADO|LINK_CANCELADO|PDF_BAIXADO|USUARIO_SALVO|CONFIG_SALVA|TERMO_SALVO)$/)) || (newData.child('uid').val() === 'paciente' && newData.child('evento').val().matches(/^(LINK_ABERTO|ASSINADO)$/) && root.child('termos/' + newData.child('token').val() + '/publico/status').val() === 'PENDENTE' && now <= root.child('termos/' + newData.child('token').val() + '/publico/expiraEm').val()))",
+        ".write": "!data.exists() && ((auth != null && auth.token.email_verified === true && root.child('usuarios/' + auth.uid + '/ativo').val() === true && newData.child('uid').val() === auth.uid && newData.child('evento').val().matches(/^(LOGIN|LINK_GERADO|LINK_CANCELADO|PDF_BAIXADO|USUARIO_SALVO|CONFIG_SALVA|TERMO_SALVO)$/)) || (newData.child('uid').val() === 'paciente' && newData.child('nome').val() === 'paciente' && newData.child('evento').val().matches(/^(LINK_ABERTO|ASSINADO)$/) && newData.child('token').val().matches(/^[a-f0-9]{40}$/) && root.child('termos/' + newData.child('token').val() + '/publico/status').val() === 'PENDENTE' && now <= root.child('termos/' + newData.child('token').val() + '/publico/expiraEm').val() && root.child('termos/' + newData.child('token').val() + '/acesso/codigo').val() === root.child('termos/' + newData.child('token').val() + '/senha').val() && newData.child('pedido').val() === root.child('termos/' + newData.child('token').val() + '/publico/pedido').val() && newData.child('unidade').val() === root.child('termos/' + newData.child('token').val() + '/publico/unidade').val()))",
         ".validate": "newData.hasChildren(['em', 'evento', 'uid', 'nome', 'token', 'pedido', 'unidade', 'detalhe'])",
         "em": {
           ".validate": "newData.val() === now"

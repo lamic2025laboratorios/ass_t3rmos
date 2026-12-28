@@ -743,7 +743,7 @@ function telaPrimeiroAcesso(){
       try { await cred.user.updateProfile({displayName: nome}); } catch(_){}
       const uid = cred.user.uid;
       await db.ref().update({
-        ["usuarios/" + uid]: {nome, email, unidade: "TODAS", perfil: "ADMIN", ativo: true},
+        ["usuarios/" + uid]: {nome, email, unidade: "TODAS", perfil: "ADMIN", ativo: true, criadoEm: TS()},
         [chaveLogin(email)]: {email, uid},
         ["config/configurado"]: true
       });
@@ -1319,13 +1319,13 @@ async function contaAntiga(email){
    fixa: true não fecha ao clicar fora (formulários).
    ===================================================== */
 let seqJanela = 0;
-function abrirJanela({id = "", titulo, sub = "", topo = "", classe = "", fixa = false}){
+function abrirJanela({id = "", titulo, sub = "", topo = "", classe = "", fixa = false, avatar = ""}){
   const ant = id && document.getElementById(id);
   if (ant && ant._fechar) ant._fechar();
   const d = document.createElement("div"), n = "janT" + (++seqJanela), botao = document.activeElement;
   d.className = "modal"; if (id) d.id = id;
   d.innerHTML = `<div class="card modal-c modal-g jan ${classe}" role="dialog" aria-modal="true" aria-labelledby="${n}">
-    <header class="jan-cab"><div class="jan-tit"><h2 id="${n}"></h2><p class="jan-sub"></p></div><div class="jan-topo">${topo}</div>
+    <header class="jan-cab">${avatar ? `<span class="jan-av" aria-hidden="true">${esc(avatar)}</span>` : ""}<div class="jan-tit"><h2 id="${n}"></h2><p class="jan-sub"></p></div><div class="jan-topo">${topo}</div>
       <button type="button" class="ic jan-x" title="Fechar" aria-label="Fechar">${ICON.x}</button></header>
     <div class="jan-corpo modal-rola"></div></div>`;
   const sp = $(".jan-sub", d), subtitulo = s => { sp.textContent = s || ""; sp.hidden = !s; };
@@ -1350,10 +1350,10 @@ function abrirJanela({id = "", titulo, sub = "", topo = "", classe = "", fixa = 
 /* Seção da janela: título numa faixa azul clara, conteúdo embaixo */
 const secaoJanela = (icone, titulo, conteudo, extra = "") => `<section class="jan-sec"><h3 class="jan-sec-t">${icone}<span>${titulo}</span>${extra}</h3><div class="jan-sec-c">${conteudo}</div></section>`;
 /* Confirmação de algo que não se desfaz (apagar). aviso pode ser texto ou uma promessa de texto. */
-function confirmar({titulo, sub, texto, aviso = "", botao, acao, icone = ICON.lixo}){
+function confirmar({titulo, sub, texto, aviso = "", botao, acao, icone = ICON.lixo, classeOk = "perigo-f"}){
   const j = abrirJanela({titulo, sub, classe: "jan-p"});
   j.corpo.innerHTML = `<p class="jan-txt"></p><div class="jan-alerta"></div><div class="err" role="alert"></div>
-    <div class="jan-acoes"><button type="button" class="sec" data-volta>Voltar</button><button type="button" class="perigo-f" data-ok>${icone}<span></span></button></div>`;
+    <div class="jan-acoes"><button type="button" class="sec" data-volta>Voltar</button><button type="button" class="${classeOk}" data-ok>${icone}<span></span></button></div>`;
   $(".jan-txt", j.corpo).textContent = texto;
   $("[data-ok] span", j.corpo).textContent = botao;
   Promise.resolve(aviso).then(a => { if (j.d.isConnected) $(".jan-alerta", j.corpo).textContent = a || ""; });
@@ -1388,7 +1388,9 @@ function abasConfig(){
   return l;
 }
 function telaConfiguracoes(){
-  const [, a, s] = location.hash.slice(1).split("/"), abas = abasConfig();
+  const [, a, s, quem] = location.hash.slice(1).split("/"), abas = abasConfig();
+  // #configuracoes/usuario/perfil/{uid}: perfil e atividade de um usuário (só o administrador de Todas as unidades)
+  if (a === "usuario" && s === "perfil" && quem && ehAdminGeral()){ let uid = ""; try { uid = decodeURIComponent(quem); } catch(_){} return telaPerfilUsuario(uid); }
   const aba = abas.find(x => x.id === a) || abas[0], sub = aba.subs.find(x => x[0] === s) || aba.subs[0];
   $("#conteudo").innerHTML = `
     <div class="cfg-top"><h1>Configurações</h1><p>Solicitação, usuários, termos e dados</p></div>
@@ -1429,11 +1431,12 @@ function cfgUnidades(){
     <p class="hint">O código são os 2 primeiros dígitos do número do pedido. Unidade desativada não aparece no Atendimento.</p>
     <div id="cfgUnidades"></div></section>`;
   desenharUnidades();
+  ouvirUsuarios(() => desenharUnidades());   // quantas colaboradoras em cada unidade
   $("#unNova").onclick = () => formUnidade(null);
   $("#cfgUnidades").onclick = e => {
     const b = e.target.closest("[data-act]"); if (!b) return;
     const u = UNIDADES.find(x => x[0] === b.closest("[data-cod]").dataset.cod); if (!u) return;
-    if (b.dataset.act === "editar") formUnidade(u); else apagarUnidade(u);
+    if (b.dataset.act === "editar") formUnidade(u); else if (b.dataset.act === "equipe") abrirEquipe(u); else apagarUnidade(u);
   };
   $("#cfgUnidades").onchange = async e => {
     if (!e.target.matches("[data-ativa]")) return;
@@ -1451,9 +1454,10 @@ function gravarUnidades(muda, ok, detalhe){
 }
 function desenharUnidades(){
   const el = $("#cfgUnidades"); if (!el) return;
-  el.innerHTML = `<ul class="linhas">${UNIDADES.map(u => { const at = u[2] !== false; return `<li class="linha${at ? "" : " fora"}" data-cod="${esc(u[0])}">
+  el.innerHTML = `<ul class="linhas">${UNIDADES.map(u => { const at = u[2] !== false, n = listaUsuarios.filter(x => x.unidade === u[0]).length; return `<li class="linha${at ? "" : " fora"}" data-cod="${esc(u[0])}">
       <span class="un-cod">${esc(u[0])}</span>
       <div class="linha-txt"><b>${esc(u[1])}</b><small>${at ? "Ativa · aparece no Atendimento" : "Desativada · não aparece no Atendimento"}</small></div>
+      <button type="button" class="un-equipe livre${n ? "" : " zero"}" data-act="equipe" title="Ver a equipe da unidade" aria-label="Unidade ${esc(u[0])}: ${nPessoas(n)}. Ver a equipe">${IC_U.pessoas}<span>${nPessoas(n)}</span></button>
       <div class="linha-acoes">${interruptor("data-ativa", at, `Unidade ${u[0]} – ${u[1]} ativa`)}
         <button type="button" class="ic" data-act="editar" title="Editar unidade" aria-label="Editar a unidade ${esc(u[0])}">${ICON.lapis}</button>
         <button type="button" class="ic perigo" data-act="apagar" title="Apagar unidade" aria-label="Apagar a unidade ${esc(u[0])}">${ICON.lixo}</button></div></li>`; }).join("")}</ul>`;
@@ -1484,6 +1488,19 @@ function formUnidade(u){
   };
   $("#unOk").onclick = enviar;
   j.corpo.onkeydown = e => { if (e.key === "Enter" && e.target.matches("input:not([type=checkbox])")) enviar(); };
+}
+/* Perfil da unidade: a equipe dela, em grupos por perfil. Clicar numa pessoa abre a janela do usuário. */
+function abrirEquipe(un){
+  const j = abrirJanela({titulo: un[1], avatar: un[0], classe: "jan-m jan-u"});
+  const pintar = () => {
+    if (!j.d.isConnected) return;
+    const l = listaUsuarios.filter(x => x.unidade === un[0]), todas = listaUsuarios.filter(x => x.unidade === "TODAS" && x.ativo).length;
+    j.subtitulo(`Unidade ${un[0]} · ${nPessoas(l.length)} · ${un[2] !== false ? "ativa" : "desativada"}`);
+    j.corpo.innerHTML = (gruposUsuarios(l, false) || '<p class="vazio">Nenhuma colaboradora nesta unidade. A unidade de cada pessoa é escolhida na janela do usuário ou em Usuários → Gerenciar.</p>')
+      + (todas ? `<p class="ua-nota">${todas === 1 ? "1 pessoa com Todas as unidades também vê" : todas + " pessoas com Todas as unidades também veem"} os links desta unidade.</p>` : "");
+  };
+  pintar();
+  j.corpo.onclick = e => { const c = e.target.closest(".uc[data-uid]"); if (c) abrirUsuario(c.dataset.uid); };
 }
 async function usuariosDaUnidade(c){
   try { const s = await db.ref("usuarios").once("value"); let n = 0; s.forEach(x => { const v = x.val(); if (v && v.unidade === c && !v.substituido && !v.apagado) n++; }); return n; }
@@ -1518,9 +1535,6 @@ function ouvirUsuarios(desenhar){
   desligar.push(() => ref.off("value", cb));
 }
 const nomeUn = c => c === "TODAS" ? "Todas as unidades" : nomeUnidade(c);
-const inicial = s => (Array.from(String(s || "").trim())[0] || "?").toUpperCase();
-const tagPerfil = p => `<span class="pf ${esc(String(p || "").toLowerCase())}">${esc(NOME_PERFIL[p] || p)}</span>`;
-const tagAtivo = u => u.ativo ? '<span class="st ok">Ativo</span>' : '<span class="st exp">Inativo</span>';
 function termosDoUsuario(u){
   if (!u.termos) return "Todos os termos";
   const l = todosModelos().filter(m => !m.removido && u.termos[familiaDe(m)]).map(m => m.curto || m.nome);
@@ -1528,54 +1542,142 @@ function termosDoUsuario(u){
 }
 const buscaUsuario = (u, q) => !q || String(u.nome).toLowerCase().includes(q) || String(u.email || "").includes(q);
 
+/* Cartões no desenho do Gestão TI: iniciais, nome, e-mail, perfil, unidade e a seta. A aba Usuários
+   mostra os cartões em grupos por perfil; clicar abre a janela do usuário (abrirUsuario). */
+const svgU = d => svgI(d).replace("<svg ", '<svg aria-hidden="true" ');
+const IC_U = {
+  seta: svgU('<path d="M9 6l6 6-6 6"/>'),
+  predio: svgU('<path d="M3 21h18M5 21V7l7-4 7 4v14M9 9h1M14 9h1M9 13h1M14 13h1M10 21v-4h4v4"/>'),
+  chave: svgU('<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L20 3M16 7l3 3M18 5l2 2"/>'),
+  bloq: svgU('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/>'),
+  desbloq: svgU('<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 017.9-1"/>'),
+  pessoas: svgU('<path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/>'),
+  voltar: svgU('<path d="M19 12H5M12 19l-7-7 7-7"/>'),
+  sobre: svgU('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M15 9h3M15 13h3M6 16h12"/>'),
+  ativ: svgU('<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>'),
+  raio: svgU('<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>')
+};
+const iniciais = s => { const p = String(s || "").trim().split(/\s+/).filter(Boolean); return p.length ? (Array.from(p[0])[0] + (p.length > 1 ? Array.from(p[p.length - 1])[0] : "")).toUpperCase() : "?"; };
+const soData = t => t ? new Date(t).toLocaleDateString("pt-BR", {timeZone: TZ}) : "—";
+const GRUPOS_PERFIL = [["ADMIN", "Administradores"], ["SUPERVISORA", "Supervisoras"], ["ATENDENTE", "Atendentes"]];
+const nPessoas = n => n === 0 ? "Nenhuma colaboradora" : n === 1 ? "1 colaboradora" : n + " colaboradoras";
+const chipsUsuario = (u, termos = false) => { const p = esc(String(u.perfil).toLowerCase());
+  return `<span class="uc-chips"><span class="uc-nivel ${p}">${esc(NOME_PERFIL[u.perfil] || u.perfil)}</span><span class="uc-chip">${IC_U.predio}${esc(nomeUn(u.unidade))}</span>${termos ? `<span class="uc-chip">${esc(termosDoUsuario(u))}</span>` : ""}${u.ativo ? "" : '<span class="uc-chip bloq">Bloqueado</span>'}</span>`; };
+function cartaoUsuario(u){
+  const eu = u.uid === usuarioFb.uid, p = esc(String(u.perfil).toLowerCase());
+  return `<button type="button" class="uc livre ${p}${u.ativo ? "" : " fora"}" data-uid="${esc(u.uid)}" aria-label="${esc(u.nome)}: ver acessos e ações">
+    <span class="uc-av ${p}" aria-hidden="true">${esc(iniciais(u.nome))}</span>
+    <span class="uc-txt"><span class="uc-nome">${esc(u.nome)}${eu ? " <small>(você)</small>" : ""}</span><span class="uc-mail">${esc(u.email)}</span>${chipsUsuario(u)}</span>${IC_U.seta}</button>`;
+}
+/* Um grupo por perfil. Sem busca nem filtro, mostra os 3 grupos mesmo vazios. */
+function gruposUsuarios(l, mostrarVazios){
+  return GRUPOS_PERFIL.map(([p, nome]) => {
+    const g = l.filter(u => u.perfil === p);
+    if (!g.length && !mostrarVazios) return "";
+    return `<section class="ug"><h3 class="ug-t">${nome}<span class="ug-n">${g.length}</span></h3>
+      ${g.length ? `<div class="uc-grade">${g.map(cartaoUsuario).join("")}</div>` : '<p class="ug-vazio">Nenhum usuário neste grupo.</p>'}</section>`;
+  }).join("");
+}
+
 function cfgUsuarios(){
   $("#cfgCorpo").innerHTML = `<div class="filtros"><input id="uBusca" placeholder="Buscar por nome ou e-mail" aria-label="Buscar usuário">
       <select id="uFiltro" aria-label="Perfil"><option value="">Todos os perfis</option>${Object.entries(NOME_PERFIL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
       <small id="uConta"></small></div>
-    <div id="uCartoes" class="u-cartoes"><p class="vazio">Carregando…</p></div>
-    <p class="hint">Clique num usuário para ver os dados e enviar o link de senha nova. Para cadastrar, editar ou apagar, use <a href="#configuracoes/usuario/gerenciar">Gerenciar</a>.</p>`;
-  const el = $("#uCartoes");
+    <div id="uGrupos" class="ugs"><p class="vazio">Carregando…</p></div>
+    <p class="hint">Clique num usuário para ver os acessos, mudar o perfil ou a unidade, enviar o link de senha nova, bloquear ou apagar. Para cadastrar um usuário, use <a href="#configuracoes/usuario/gerenciar">Gerenciar</a>.</p>`;
+  const el = $("#uGrupos");
   const desenhar = erro => {
     if (!el.isConnected) return;
     if (erro) return el.innerHTML = `<p class="vazio erro">${esc(erro)}</p>`;
     const q = $("#uBusca").value.trim().toLowerCase(), f = $("#uFiltro").value, l = listaUsuarios.filter(u => buscaUsuario(u, q) && (!f || u.perfil === f));
     $("#uConta").textContent = `${l.length} de ${listaUsuarios.length} usuário${listaUsuarios.length === 1 ? "" : "s"}`;
-    el.innerHTML = !l.length ? '<p class="vazio">Nenhum usuário neste filtro.</p>' : l.map(u => { const eu = u.uid === usuarioFb.uid;
-      return `<button type="button" class="u-cartao livre${u.ativo ? "" : " fora"}" data-uid="${esc(u.uid)}" aria-label="Ver os dados de ${esc(u.nome)}">
-        <span class="u-av ${esc(String(u.perfil).toLowerCase())}" aria-hidden="true">${esc(inicial(u.nome))}</span>
-        <b class="u-nome">${esc(u.nome)}</b><small class="u-login">${esc(u.email)}${eu ? " · você" : ""}</small>
-        <span class="u-un">${esc(nomeUn(u.unidade))}</span>
-        <span class="u-tags">${tagPerfil(u.perfil)}${tagAtivo(u)}</span></button>`; }).join("");
+    el.innerHTML = gruposUsuarios(l, !q && !f) || '<p class="vazio">Nenhum usuário nesta busca.</p>';
   };
   ouvirUsuarios(desenhar);
   $("#uBusca").oninput = $("#uFiltro").onchange = () => desenhar("");
-  el.onclick = e => { const c = e.target.closest("[data-uid]"); if (c) abrirUsuario(c.dataset.uid); };
+  el.onclick = e => { const c = e.target.closest(".uc[data-uid]"); if (c) abrirUsuario(c.dataset.uid); };
 }
-/* Janela com os dados do usuário. Senha: a própria se troca com a senha atual; a de outra pessoa,
-   o administrador manda o link para ela criar a senha nova (o navegador não troca a senha de outra pessoa). */
+/* O que o usuário pode fazer: painel, unidade e as permissões do perfil (as mesmas de Permissões) */
+function acessosUsuario(u){
+  const todas = u.unidade === "TODAS", sim = u.ativo === true;
+  const areas = `<div class="ua">
+      <div class="ua-i ${sim ? "sim" : "nao"}"><b>${sim ? "✓" : "✕"} Painel</b><span>${sim ? "Entra no sistema" : "Bloqueado: não entra no sistema"}</span></div>
+      <div class="ua-i ${sim ? "sim" : "nao"}"><b>${sim ? "✓" : "✕"} ${todas ? "Todas as unidades" : "Unidade"}</b><span>${esc(todas ? "Links de todas as unidades" : "Links da unidade " + nomeUn(u.unidade))}</span></div></div>`;
+  if (u.perfil === "ADMIN") return areas + `<p class="ua-nota">${todas ? "Administrador de Todas as unidades tem acesso a tudo: atendimento, relatórios, usuários, termos e configurações."
+    : "Administrador de uma unidade tem todas as ações de termo, só da unidade dele. Usuários, termos e configurações ficam com o administrador de Todas as unidades."}</p>`;
+  const pill = s => `<span class="ua-p ${s ? "sim" : "nao"}">${s ? "✓ Pode" : "✕ Não pode"}</span>`;
+  return areas + `<div class="ua-gs">${PERMISSOES.map(g => `<div class="ua-g"><b>${esc(g.grupo)}</b><ul>${g.itens.map(([k, rot]) => `<li><span>${esc(rot)}</span>${pill(permPerfil(u.perfil, k))}</li>`).join("")}</ul></div>`).join("")}
+      <div class="ua-g"><b>Termos que pode gerar</b><p>${esc(termosDoUsuario(u))}</p></div></div>
+    <p class="ua-nota">As permissões vêm do perfil ${esc(NOME_PERFIL[u.perfil] || u.perfil)} e valem para todos com esse perfil: mude em <a href="#configuracoes/usuario/permissoes">Permissões</a>. Os termos são escolhidos por pessoa, em “Editar nome e termos”.</p>`;
+}
+/* Janela do usuário (como no Gestão TI): perfil, unidade, cadastro, acessos e as ações.
+   Perfil e unidade salvam ao escolher. Ninguém muda o próprio usuário (as regras também não deixam):
+   na própria janela fica só "Alterar senha". Senha de outra pessoa: o link vai para o e-mail dela. */
 function abrirUsuario(uid){
-  const u = listaUsuarios.find(x => x.uid === uid); if (!u) return;
+  let u = listaUsuarios.find(x => x.uid === uid); if (!u) return;
   const eu = u.uid === usuarioFb.uid;
-  const j = abrirJanela({titulo: u.nome, sub: u.email + (eu ? " · você" : ""), topo: tagAtivo(u), classe: "jan-m"});
-  const info = [["E-mail", u.email, "largo"], ["Unidade", nomeUn(u.unidade)], ["Perfil", NOME_PERFIL[u.perfil] || u.perfil], ["Status", u.ativo ? "Ativo" : "Inativo"], ["Termos que pode gerar", termosDoUsuario(u), "largo"]];
-  j.corpo.innerHTML = secaoJanela(ICON.user, "Dados do usuário", `<dl class="rs-info">${info.map(([k, v, c]) => `<div${c ? ` class="${c}"` : ""}><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`)
-    + secaoJanela(ICON.cadeado, "Senha", `<p class="hint" id="uSenhaTxt"></p>
-        <button type="button" class="sec" id="uSenha">${ICON.cadeado} ${eu ? "Alterar senha" : "Enviar link de senha nova"}</button>`)
-    + `<div class="jan-acoes">${eu ? "" : `<button type="button" class="sec" id="uEditar">${ICON.lapis} Editar usuário</button>`}<button type="button" data-volta>Fechar</button></div>`;
-  $("#uSenhaTxt").textContent = eu ? "Troque a sua senha informando a senha atual."
-    : `O sistema manda para ${u.email} um link para a pessoa criar uma senha nova. A senha atual continua valendo até ela criar a nova. O link vale por 1 hora.`;
-  $("[data-volta]", j.corpo).onclick = j.fechar;
-  if ($("#uEditar")) $("#uEditar").onclick = () => { j.fechar(); formUsuario(u); };
-  $("#uSenha").onclick = async () => {
-    if (eu){ j.fechar(); return abrirTrocaSenha(); }
-    const b = $("#uSenha"); if (b.disabled) return;
-    b.disabled = true;
-    try {
-      await comCarga("Enviando o link…", () => enviarLinkSenha(u.email));
-      auditar("USUARIO_SALVO", {}, "link de senha nova enviado: " + u.email);
-      toast("Link de senha nova enviado para " + u.email); j.fechar();
-    } catch(e){ toast("Não foi possível enviar o link: " + erroAuth(e), true); b.disabled = false; }
+  const j = abrirJanela({id: "janUsuario", titulo: u.nome + (eu ? " (você)" : ""), avatar: iniciais(u.nome), classe: "jan-m jan-u"});
+  let desde = u.criadoEm || 0;
+  if (!desde) db.ref("cadastros/" + uid + "/em").once("value").then(s => { desde = s.val() || 0; const d = $("#udDesde", j.corpo); if (d) d.textContent = soData(desde); }).catch(() => {});
+  const aviso = t => { const s = $("#udOk", j.corpo); if (!s) return; s.textContent = t; clearTimeout(s._t); s._t = setTimeout(() => { s.textContent = ""; }, 4000); };
+  const gravar = muda => db.ref("usuarios/" + uid).update(muda);
+  const depois = (muda, ok, detalhe) => { Object.assign(u, muda); auditar("USUARIO_SALVO", {}, `${u.email} · ${detalhe}`); pintar(); aviso("✓ " + ok); toast(ok + ": " + u.nome); };
+  const salvar = async (muda, ok, detalhe) => {
+    try { await comCarga("Salvando…", () => gravar(muda)); depois(muda, ok, detalhe); }
+    catch(e){ toast("Não foi possível salvar: " + msgErro(e), true); pintar(); }
   };
+  function pintar(){
+    if (!j.d.isConnected) return;
+    const p = esc(String(u.perfil).toLowerCase()), faltaUn = u.unidade !== "TODAS" && !UNIDADES.some(x => x[0] === u.unidade);
+    j.subtitulo(`${u.email} · ${NOME_PERFIL[u.perfil] || u.perfil}${u.ativo ? "" : " · Bloqueado"}`);
+    const perf = eu ? `<span class="uc-nivel ${p}">${esc(NOME_PERFIL[u.perfil] || u.perfil)}</span>`
+      : `<select id="udPerf" aria-label="Perfil de ${esc(u.nome)}">${Object.entries(NOME_PERFIL).map(([k, v]) => `<option value="${k}"${k === u.perfil ? " selected" : ""}>${v}</option>`).join("")}</select>`;
+    const un = eu ? `<b>${esc(nomeUn(u.unidade))}</b>`
+      : `<select id="udUn" aria-label="Unidade de ${esc(u.nome)}"><option value="TODAS"${u.unidade === "TODAS" ? " selected" : ""}>Todas as unidades</option>${UNIDADES.map(x => `<option value="${esc(x[0])}"${x[0] === u.unidade ? " selected" : ""}>${esc(x[0])} – ${esc(x[1])}</option>`).join("")}${faltaUn ? `<option value="${esc(u.unidade)}" selected>${esc(u.unidade)} (unidade apagada)</option>` : ""}</select>`;
+    j.corpo.innerHTML = `<div class="ud">
+        <div class="ud-c"><span>Perfil</span>${perf}</div>
+        <div class="ud-c"><span>Unidade</span>${un}</div>
+        <div class="ud-c"><span>Cadastro</span><b id="udDesde">${esc(soData(desde))}</b></div>
+        <div class="ud-c"><span>Atividade</span><a class="ud-link" id="udPerfil" href="#configuracoes/usuario/perfil/${encodeURIComponent(u.uid)}">Ver perfil e atividade</a></div></div>
+      <section class="ud-sec"><div class="ud-sec-cab"><h3>Acessos</h3>${eu ? "" : `<button type="button" class="sec" id="udEditar">${ICON.lapis} Editar nome e termos</button>`}</div>${acessosUsuario(u)}</section>
+      <div class="ud-pe"><span class="ud-ok" id="udOk" role="status"></span><div class="ud-bts">
+        <button type="button" class="sec" id="uSenha" title="${eu ? "Troque a sua senha informando a senha atual" : "Manda para o e-mail da pessoa o link para criar uma senha nova (vale 1 hora)"}">${IC_U.chave} ${eu ? "Alterar senha" : "Redefinir senha"}</button>
+        ${eu ? "" : `<button type="button" class="sec${u.ativo ? " bloq" : ""}" id="udBloq">${u.ativo ? IC_U.bloq + " Bloquear" : IC_U.desbloq + " Desbloquear"}</button>
+          <button type="button" class="sec perigo" id="udApagar">${ICON.lixo} Apagar</button>`}</div></div>`;
+    $("#uSenha", j.corpo).onclick = async () => {
+      if (eu){ j.fechar(); return abrirTrocaSenha(); }
+      const b = $("#uSenha", j.corpo); if (b.disabled) return;
+      b.disabled = true;
+      try {
+        await comCarga("Enviando o link…", () => enviarLinkSenha(u.email));
+        auditar("USUARIO_SALVO", {}, "link de senha nova enviado: " + u.email);
+        aviso("✓ link enviado"); toast("Link de senha nova enviado para " + u.email);
+      } catch(e){ toast("Não foi possível enviar o link: " + erroAuth(e), true); }
+      if (b.isConnected) b.disabled = false;
+    };
+    if (eu) return;
+    $("#udEditar", j.corpo).onclick = () => { j.fechar(); formUsuario(u); };
+    $("#udApagar", j.corpo).onclick = () => apagarUsuario(u, j.fechar);
+    $("#udUn", j.corpo).onchange = e => { const v = e.target.value; salvar({unidade: v}, "Unidade salva", `unidade: ${nomeUn(u.unidade)} → ${nomeUn(v)}`); };
+    $("#udPerf", j.corpo).onchange = e => {
+      const novo = e.target.value, antes = u.perfil; if (novo === antes) return;
+      const detalhe = `perfil: ${NOME_PERFIL[antes] || antes} → ${NOME_PERFIL[novo] || novo}`;
+      if (novo !== "ADMIN" && antes !== "ADMIN") return salvar({perfil: novo}, "Perfil salvo", detalhe);
+      e.target.value = antes;   // dar ou tirar o perfil Administrador pede confirmação
+      confirmar({titulo: novo === "ADMIN" ? "Dar o perfil Administrador" : "Tirar o perfil Administrador", sub: `${u.nome} · ${u.email}`, icone: ICON.user, classeOk: "",
+        botao: novo === "ADMIN" ? "Dar o perfil Administrador" : "Tirar o perfil Administrador",
+        texto: novo === "ADMIN" ? (u.unidade === "TODAS" ? "Com Todas as unidades, a pessoa passa a poder tudo, inclusive cuidar de usuários, termos e configurações." : "A pessoa passa a ter todas as ações de termo da unidade dela.")
+          : `A pessoa passa a ter só o que o perfil ${NOME_PERFIL[novo]} permite em Permissões.`,
+        acao: async () => { await gravar({perfil: novo}); depois({perfil: novo}, "Perfil salvo", detalhe); return true; }});
+    };
+    $("#udBloq", j.corpo).onclick = () => {
+      if (!u.ativo) return salvar({ativo: true}, "Usuário desbloqueado", "desbloqueado");
+      confirmar({titulo: "Bloquear usuário", sub: `${u.nome} · ${u.email}`, icone: IC_U.bloq, botao: "Bloquear",
+        texto: "A pessoa perde o acesso ao painel na hora, até ser desbloqueada. O cadastro e o que ela fez continuam guardados.",
+        acao: async () => { await gravar({ativo: false}); depois({ativo: false}, "Usuário bloqueado", "bloqueado"); return true; }});
+    };
+  }
+  pintar();
 }
 
 /* Pedidos de cadastro feitos na tela de login */
@@ -1584,7 +1686,7 @@ function desenharPedidos(){
   const l = pedidosCadastro; sec.hidden = !l.length;
   $("#cadN").textContent = l.length === 1 ? "1 aguardando" : l.length + " aguardando";
   $("#cadLista").innerHTML = l.map(c => `<li class="linha" data-cuid="${esc(c.uid)}">
-      <span class="u-av atendente" aria-hidden="true">${esc(inicial(c.nome))}</span>
+      <span class="uc-av" aria-hidden="true">${esc(iniciais(c.nome))}</span>
       <div class="linha-txt"><b>${esc(c.nome)}</b><small>${esc(c.email)} · ${esc(nomeUn(c.unidade))}${c.em ? " · pediu em " + esc(fmt(c.em)) : ""}</small></div>
       <div class="linha-acoes"><button type="button" class="sec perigo" data-act="recusar" aria-label="Recusar o cadastro de ${esc(c.nome)}">${ICON.x} Recusar</button>
         <button type="button" data-act="autorizar" aria-label="Autorizar o cadastro de ${esc(c.nome)}">${ICON.ok} Autorizar</button></div></li>`).join("");
@@ -1606,7 +1708,7 @@ function cfgGerenciar(){
       <p class="hint">Pessoas que se cadastraram na tela de login. Autorize para liberar o acesso, escolhendo a unidade, o perfil e os termos, ou recuse.</p>
       <ul class="linhas" id="cadLista"></ul></section>
     <section class="card"><div class="lh"><h2>Gerenciar usuários</h2><button type="button" id="uNovo">${ICON.mais} Novo usuário</button></div>
-    <p class="hint">Crie, edite ou apague usuários. Em editar você escolhe a unidade, o perfil e quais termos a pessoa pode gerar.</p>
+    <p class="hint">Crie, edite ou apague usuários. Em editar você escolhe a unidade, o perfil e quais termos a pessoa pode gerar. Clique no nome para ver os acessos e as ações.</p>
     <div class="filtros"><input id="uBusca" placeholder="Buscar por nome ou e-mail" aria-label="Buscar usuário"></div>
     <div id="uTabela"><p class="vazio">Carregando…</p></div></section>`;
   const el = $("#uTabela");
@@ -1614,12 +1716,14 @@ function cfgGerenciar(){
     if (!el.isConnected) return;
     if (erro) return el.innerHTML = `<p class="vazio erro">${esc(erro)}</p>`;
     const q = $("#uBusca").value.trim().toLowerCase(), l = listaUsuarios.filter(u => buscaUsuario(u, q));
-    el.innerHTML = !l.length ? '<p class="vazio">Nenhum usuário.</p>' : `<div class="tbw"><table class="tb"><thead><tr><th>Usuário</th><th>Unidade</th><th>Perfil</th><th>Termos</th><th>Status</th><th>Ações</th></tr></thead><tbody>${l.map(u => {
-      const eu = u.uid === usuarioFb.uid, trava = eu ? ' disabled title="Você não pode alterar nem apagar o próprio usuário. Peça a outro administrador."' : "";
-      return `<tr data-uid="${esc(u.uid)}"><td><b>${esc(u.nome)}</b><small class="bloco u-email">${esc(u.email)}${eu ? " · você" : ""}</small></td><td>${esc(nomeUn(u.unidade))}</td>
-        <td>${tagPerfil(u.perfil)}</td><td><small>${esc(termosDoUsuario(u))}</small></td><td>${tagAtivo(u)}</td>
-        <td><div class="stc"><button type="button" class="ic" data-act="editar" aria-label="Editar ${esc(u.nome)}"${trava || ' title="Editar usuário"'}>${ICON.lapis}</button>
-          <button type="button" class="ic perigo" data-act="apagar" aria-label="Apagar ${esc(u.nome)}"${trava || ' title="Apagar usuário"'}>${ICON.lixo}</button></div></td></tr>`; }).join("")}</tbody></table></div>`;
+    // Lista simples, só os usuários (em ordem de nome): editar e apagar em cada linha; clicar no nome abre a janela do usuário
+    el.innerHTML = !l.length ? '<p class="vazio">Nenhum usuário.</p>' : `<ul class="linhas ul-lista">${l.map(u => {
+      const eu = u.uid === usuarioFb.uid, p = esc(String(u.perfil).toLowerCase()), trava = eu ? ' disabled title="Você não pode alterar nem apagar o próprio usuário. Peça a outro administrador."' : "";
+      return `<li class="linha${u.ativo ? "" : " fora"}" data-uid="${esc(u.uid)}">
+        <span class="uc-av ${p}" aria-hidden="true">${esc(iniciais(u.nome))}</span>
+        <button type="button" class="linha-txt ul-abre livre" data-act="ver" aria-label="${esc(u.nome)}: ver acessos e ações"><b>${esc(u.nome)}${eu ? " <small>(você)</small>" : ""}</b><small class="u-email">${esc(u.email)}</small>${chipsUsuario(u, true)}</button>
+        <div class="linha-acoes"><button type="button" class="ic" data-act="editar" aria-label="Editar ${esc(u.nome)}"${trava || ' title="Editar usuário"'}>${ICON.lapis}</button>
+          <button type="button" class="ic perigo" data-act="apagar" aria-label="Apagar ${esc(u.nome)}"${trava || ' title="Apagar usuário"'}>${ICON.lixo}</button></div></li>`; }).join("")}</ul>`;
   };
   ouvirUsuarios(desenhar);
   $("#uBusca").oninput = () => desenhar("");
@@ -1632,8 +1736,8 @@ function cfgGerenciar(){
   };
   el.onclick = e => {
     const b = e.target.closest("[data-act]"); if (!b || b.disabled) return;
-    const u = listaUsuarios.find(x => x.uid === b.closest("tr").dataset.uid); if (!u) return;
-    if (b.dataset.act === "editar") formUsuario(u); else apagarUsuario(u);
+    const u = listaUsuarios.find(x => x.uid === b.closest("[data-uid]").dataset.uid); if (!u) return;
+    if (b.dataset.act === "ver") abrirUsuario(u.uid); else if (b.dataset.act === "editar") formUsuario(u); else apagarUsuario(u);
   };
 }
 const DESC_PERFIL = {
@@ -1695,7 +1799,7 @@ function formUsuario(u, pedido = null){
       try {
         const chave = chaveLogin(pedido.email), l = (await db.ref(chave).once("value")).val();
         if (l && l.uid !== pedido.uid){ err("Este e-mail já está em uso por outro usuário. Recuse este pedido."); b.disabled = false; b.innerHTML = rotulo; return; }
-        const reg = {nome, email: pedido.email, unidade, perfil: perf, ativo: true}; if (termos) reg.termos = termos;
+        const reg = {nome, email: pedido.email, unidade, perfil: perf, ativo: true, criadoEm: TS()}; if (termos) reg.termos = termos;
         const up = {["usuarios/" + pedido.uid]: reg, ["cadastros/" + pedido.uid + "/situacao"]: "APROVADO", ["cadastros/" + pedido.uid + "/decisao"]: {em: TS(), por: perfil.nome, uid: usuarioFb.uid}};
         if (!l) up[chave] = {email: pedido.email, uid: pedido.uid};
         await db.ref().update(up);
@@ -1719,12 +1823,12 @@ function formUsuario(u, pedido = null){
           uid = await contaAntiga(email); reativado = true;   // usuário apagado ou cadastro recusado: reaproveita a conta
           if (!uid) throw {orfa: true};
         }
-        const reg = {nome, email, unidade, perfil: perf, ativo}; if (termos) reg.termos = termos;
+        const reg = {nome, email, unidade, perfil: perf, ativo, criadoEm: TS()}; if (termos) reg.termos = termos;
         await db.ref().update({["usuarios/" + uid]: reg, [chaveLogin(email)]: {email, uid}});
         auditar("USUARIO_SALVO", {}, `${reativado ? "cadastrado de novo" : "novo"}: ${email} · ${resumo}`);
         let enviado = true;
         try { await enviarLinkSenha(email); } catch(e){ enviado = false; }
-        toast(enviado ? `Usuário cadastrado. Enviamos para ${email} o link para criar a senha.` : "Usuário cadastrado, mas o e-mail não foi enviado. Abra o usuário na lista e use “Enviar link de senha nova”.", !enviado);
+        toast(enviado ? `Usuário cadastrado. Enviamos para ${email} o link para criar a senha.` : "Usuário cadastrado, mas o e-mail não foi enviado. Abra o usuário na lista e use “Redefinir senha”.", !enviado);
         j.fechar();
       } catch(e){
         err(e && e.pedido ? "Esta pessoa já pediu cadastro com este e-mail. Autorize o pedido em Pedidos de cadastro, no alto desta página."
@@ -1745,13 +1849,69 @@ function formUsuario(u, pedido = null){
 }
 /* Apagar: a conta perde o acesso e sai da lista; o registro fica (o histórico aponta para ele).
    Para dar o acesso de novo, basta cadastrar o mesmo e-mail em Novo usuário. */
-function apagarUsuario(u){
+function apagarUsuario(u, depois){
   confirmar({titulo: "Apagar usuário", sub: `${u.nome} · ${u.email}`, botao: "Apagar usuário",
     texto: "A pessoa perde o acesso ao painel na hora e sai da lista. O que ela fez continua no histórico. Para dar o acesso de novo, cadastre o mesmo e-mail em Novo usuário.",
     acao: async () => {
       await db.ref().update({["usuarios/" + u.uid + "/ativo"]: false, ["usuarios/" + u.uid + "/apagado"]: true, [chaveLogin(u.email)]: null});
-      auditar("USUARIO_SALVO", {}, "apagado: " + u.email); toast("Usuário " + u.nome + " apagado"); return true;
+      auditar("USUARIO_SALVO", {}, "apagado: " + u.email); toast("Usuário " + u.nome + " apagado");
+      if (depois) depois();   // fecha a janela do usuário, se ela estava aberta
+      return true;
     }});
+}
+
+/* ---------- Usuários · perfil e atividade (#configuracoes/usuario/perfil/{uid}) ----------
+   Como no Gestão TI: cartão com a pessoa e as abas Sobre e Atividade. As regras só deixam ler o
+   histórico em ordem de data, então a Atividade lê os eventos mais recentes do sistema e separa os da pessoa. */
+const EVENTOS_LIDOS = 3000, LIMITE_ATIVIDADE = 60;
+const situacaoUsuario = u => u.apagado || u.substituido ? "Apagado" : u.ativo ? "Ativo" : "Bloqueado";
+function telaPerfilUsuario(uid){
+  let aba = "sobre", evs = null, erroEv = "", desde = null, leuUsuarios = false;
+  $("#conteudo").innerHTML = `
+    <div class="cfg-top pp-top"><a class="pp-volta" href="#configuracoes/usuario/lista" title="Voltar para Usuários" aria-label="Voltar para Usuários">${IC_U.voltar}</a>
+      <div><h1 id="ppTit">Perfil</h1><p>Perfil e atividade do usuário</p></div></div>
+    <div class="cfg"><div class="pp" id="ppCorpo"><p class="vazio">Carregando…</p></div></div>`;
+  const el = $("#ppCorpo");
+  const linhas = l => `<dl class="pp-dados">${l.map(([k, v]) => `<div class="pp-linha"><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`;
+  const caixa = u => {
+    if (aba === "sobre") return `<h2 class="pp-h2">Sobre</h2><p class="pp-txt">Dados de acesso de ${esc(u.nome)} no Sistema de Termos.</p>`
+      + linhas([["E-mail", u.email], ["Unidade", nomeUn(u.unidade)], ["Perfil", NOME_PERFIL[u.perfil] || u.perfil], ["Status", situacaoUsuario(u)], ["Termos que pode gerar", termosDoUsuario(u)], ["Cadastro", desde ? fmt(desde) : "—"]]);
+    if (erroEv) return `<h2 class="pp-h2">Atividade</h2><p class="vazio erro">${esc(erroEv)}</p>`;
+    if (!evs) return `<h2 class="pp-h2">Atividade</h2><p class="vazio">Carregando…</p>`;
+    const meus = evs.filter(x => x.uid === uid), conta = ev => meus.filter(x => x.evento === ev).length, login = meus.find(x => x.evento === "LOGIN");
+    const nums = [["Último acesso", login ? fmt(login.em) : "—"], ["Links gerados", num(conta("LINK_GERADO"))], ["Links cancelados", num(conta("LINK_CANCELADO"))], ["PDFs baixados", num(conta("PDF_BAIXADO"))]];
+    return `<h2 class="pp-h2">Atividade</h2>
+      <div class="pp-nums">${nums.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join("")}</div>
+      ${!meus.length ? '<p class="vazio">Nenhuma atividade nos eventos mais recentes do sistema.</p>' : `<ul class="pp-ativ">${meus.slice(0, LIMITE_ATIVIDADE).map(x => {
+        const extra = [x.pedido ? "Pedido " + x.pedido : "", x.unidade ? nomeUnidade(x.unidade) : "", x.detalhe || ""].filter(Boolean).join(" · ");
+        return `<li><span class="pp-ic ev-${esc(String(x.evento || "").toLowerCase())}" aria-hidden="true">${IC_U.raio}</span><div><b>${esc(ROT_EVENTO[x.evento] || x.evento)}</b>${extra ? `<small>${esc(extra)}</small>` : ""}</div><time>${esc(fmt(x.em))}</time></li>`; }).join("")}</ul>`}
+      <p class="hint">Conta os ${num(EVENTOS_LIDOS)} eventos mais recentes do sistema e mostra até ${LIMITE_ATIVIDADE}. O histórico completo fica em Dados → Histórico de eventos.</p>`;
+  };
+  const pintar = erro => {
+    if (!el.isConnected || !leuUsuarios) return;
+    if (erro) return el.innerHTML = `<p class="vazio erro">${esc(erro)}</p>`;
+    const u = todosUsuarios.find(x => x.uid === uid);
+    if (!u){ $("#ppTit").textContent = "Perfil"; return el.innerHTML = '<p class="vazio">Usuário não encontrado. <a href="#configuracoes/usuario/lista">Voltar para Usuários</a></p>'; }
+    if (desde === null){ desde = u.criadoEm || 0; if (!desde) db.ref("cadastros/" + uid + "/em").once("value").then(s => { desde = s.val() || 0; if (desde) pintar(""); }).catch(() => {}); }
+    const p = esc(String(u.perfil).toLowerCase()), naLista = listaUsuarios.some(x => x.uid === uid);
+    $("#ppTit").textContent = u.nome + (uid === usuarioFb.uid ? " (você)" : "");
+    el.innerHTML = `<section class="pp-card">
+        <span class="pp-av ${p}" aria-hidden="true">${esc(iniciais(u.nome))}</span>
+        <div class="pp-quem"><b class="pp-nome">${esc(u.nome)}</b><span class="pp-mail">${esc(u.email)}</span>
+          <dl class="pp-stats"><div><dt>Membro desde</dt><dd>${esc(soData(desde))}</dd></div><div><dt>Unidade</dt><dd>${esc(nomeUn(u.unidade))}</dd></div>
+            <div><dt>Perfil</dt><dd>${esc(NOME_PERFIL[u.perfil] || u.perfil)}</dd></div><div><dt>Status</dt><dd>${esc(situacaoUsuario(u))}</dd></div></dl></div>
+        ${naLista ? `<button type="button" class="sec pp-acoes" id="ppAcoes">${ICON.user} Acessos e ações</button>` : ""}</section>
+      <div class="pp-meio"><nav class="pp-nav" aria-label="Perfil">
+          <button type="button" data-aba="sobre" aria-pressed="${aba === "sobre"}">${IC_U.sobre}<span>Sobre</span></button>
+          <button type="button" data-aba="ativ" aria-pressed="${aba === "ativ"}">${IC_U.ativ}<span>Atividade</span></button></nav>
+        <section class="pp-box" id="ppBox">${caixa(u)}</section></div>`;
+    if ($("#ppAcoes")) $("#ppAcoes").onclick = () => abrirUsuario(uid);
+    $(".pp-nav", el).onclick = e => { const b = e.target.closest("[data-aba]"); if (b && b.dataset.aba !== aba){ aba = b.dataset.aba; pintar(""); $(`[data-aba="${aba}"]`, el).focus(); } };
+  };
+  ouvirUsuarios(erro => { leuUsuarios = true; pintar(erro); });
+  db.ref("auditoria").orderByChild("em").limitToLast(EVENTOS_LIDOS).once("value").then(s => {
+    const l = []; s.forEach(c => { l.push(c.val()); }); evs = l.sort((a, b) => b.em - a.em);
+  }).catch(e => { erroEv = msgErro(e); }).then(() => pintar(""));
 }
 
 /* Permissões por perfil: o administrador tem todas; supervisora e atendente são ligadas aqui */
