@@ -559,7 +559,7 @@ button.uc.fora{background:#FAFBFC}
 .uc-nivel.atendente{background:#DDF3F7;color:#0E6577}
 .uc-chip{padding:2px 9px;border:1px solid #e3e6ef;background:#F5F7FC;color:#333d52}
 .uc-chip .svg{width:12px;height:12px}
-/* Status do usuário: verde ativo, amarelo bloqueado (senhas erradas), vermelho desativado, cinza apagado */
+/* Status do usuário: verde ativo, amarelo senha travada (senhas erradas), vermelho bloqueado pelo administrador, cinza apagado */
 .su{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border:1px solid transparent;border-radius:999px;font-size:11.5px;font-weight:700;line-height:1.5;white-space:nowrap;vertical-align:middle}
 .su::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:currentColor}
 .su.ok{border-color:#BFE6CC;background:#E3F5EC;color:#146C43}
@@ -589,6 +589,11 @@ button.un-equipe.zero{color:#5c6478}
 .ud-c>b{font-size:14px;color:#0f1730;overflow-wrap:anywhere}
 .ud-c>.uc-nivel{align-self:flex-start}
 .modal-c.jan .ud-c select{width:100%;padding:6px 8px;border-radius:8px;font-size:13.5px}
+/* Os 5 quadros lado a lado (Perfil, Unidade, Status, Cadastro, Atividade); a Unidade e a Atividade ganham mais espaço.
+   Em tela estreita, voltam a quebrar em linhas. */
+.modal-c.jan.jan-u.jan-usr{max-width:900px}
+.jan-usr .ud{grid-template-columns:minmax(0,1.35fr) minmax(0,1.75fr) minmax(max-content,1fr) minmax(max-content,1fr) minmax(0,1.3fr)}
+@media(max-width:820px){.jan-usr .ud{grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))}}
 .ud-link{font-size:13.5px;font-weight:600;color:var(--blue);text-decoration:none}
 .ud-link:hover{text-decoration:underline}
 .ud-sec{padding:14px 16px;border:1px solid #e3e6ef;border-radius:12px;background:#fff}
@@ -707,18 +712,23 @@ button.pp-valor:hover{background:#F5F7FC}
 .pp-linha.editando{align-items:center;background:#FBFCFE}
 .pp-linha.editando dd{flex:1;max-width:440px;text-align:left;font-weight:400}
 .pp-linha.editando :is(input:not([type=checkbox]),select){width:100%;margin:0}
+/* Telefone e "Sobre": em branco, "Não informado" em cinza; o "Sobre" mantém as quebras de linha */
+.pp-vazio{font-weight:400;color:#8a93a8}
+.pp-multi{white-space:pre-line}
+.pp-linha.editando textarea{display:block;width:100%;min-height:84px;margin:0;padding:11px 12px;border:1px solid var(--line);border-radius:10px;font:inherit;font-weight:500;font-size:16px;line-height:1.45;color:var(--ink);background:#fff;resize:vertical}
+.pp-linha.editando textarea:focus{outline:2px solid var(--blue);border-color:var(--blue)}
 .pp-termos>.linha{padding:4px 0;border:0}
-/* E-mail e status: o aviso do link pendente e o Desbloquear ficam embaixo do valor */
-.pp-linha:is(#ppL-email,#ppL-ativo):not(.editando) dd{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
-.pp-pend{font-size:12.5px;font-weight:500;color:#92400E}
+/* Status: o "Liberar login" fica embaixo do valor */
+.pp-linha#ppL-ativo:not(.editando) dd{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 button.pp-destrava{padding:6px 12px;font-size:13px}
 button.pp-destrava .svg{width:15px;height:15px}
-.pp-email-ed{display:grid;gap:8px}
-.pp-email-ed small{font-size:12.5px;line-height:1.45;color:#5c6478}
 .fu-perfil a{color:var(--blue);font-weight:600}
 .pp-l-senha dd{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
 .pp-l-senha small{font-size:12.5px;font-weight:400;color:#5c6478}
+/* botão branco com borda, como no Gestão TI */
 button.pp-senha{padding:7px 14px;font-size:13px}
+button.pp-senha.sec{border:1px solid #dfe3ee;background:#fff;color:var(--navy)}
+button.pp-senha.sec:hover{background:#F5F7FC}
 button.pp-senha .svg{width:15px;height:15px}
 .pp-salvar{position:sticky;bottom:12px;z-index:2;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:14px;padding:10px 12px 10px 16px;border:1px solid #F3D9A4;border-radius:12px;background:#FFF8E8;box-shadow:0 6px 20px rgba(15,23,48,.08)}
 .pp-salvar[hidden]{display:none}

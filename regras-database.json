@@ -19,6 +19,14 @@
           ".write": "auth != null && auth.uid === $uid && auth.token.email_verified === true && data.exists() && newData.val() === auth.token.email && data.parent().child('ativo').val() === true && data.parent().child('apagado').val() !== true && data.parent().child('substituido').val() !== true",
           ".validate": "newData.isString() && newData.val().length <= 120 && newData.val().matches(/^[a-z0-9._+-]+@[a-z0-9-]+([.][a-z0-9-]+)*[.][a-z]{2,}$/)"
         },
+        "tel": {
+          ".write": "auth != null && auth.uid === $uid && auth.token.email_verified === true && data.parent().child('ativo').val() === true && data.parent().child('apagado').val() !== true && data.parent().child('substituido').val() !== true",
+          ".validate": "newData.isString() && newData.val().matches(/^[0-9()+. -]{6,30}$/)"
+        },
+        "sobre": {
+          ".write": "auth != null && auth.uid === $uid && auth.token.email_verified === true && data.parent().child('ativo').val() === true && data.parent().child('apagado').val() !== true && data.parent().child('substituido').val() !== true",
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 500"
+        },
         "unidade": {
           ".validate": "newData.isString() && newData.val().matches(/^(TODAS|[0-9]{2})$/)"
         },

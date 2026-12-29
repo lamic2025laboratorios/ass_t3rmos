@@ -100,7 +100,7 @@ function aoMudarConfig(){
   }
 }
 
-/* O próprio perfil, ao vivo: desativado, apagado ou com senha nova sai na hora; perfil,
+/* O próprio perfil, ao vivo: bloqueado, apagado ou com senha nova sai na hora; perfil,
    unidade e termos liberados mudam sem precisar entrar de novo. */
 let pararPerfil = () => {};
 function ouvirPerfil(u){
@@ -229,7 +229,7 @@ function telaConfig(){
    Ao mudar qualquer texto, troque LGPD_VERSAO: o aviso de cookies volta a aparecer para todos e
    os aceites seguintes (cadastro e entrada) ficam registrados com a versão nova.
    ===================================================== */
-const LGPD_VERSAO = "1.1 de 28/12/2026";
+const LGPD_VERSAO = "1.2 de 29/12/2026";
 const LGPD_CHAVE = "lamic_aviso_cookies";   // guarda só a versão do aviso já vista
 const LAMIC_ID = "LABORATORIO LAMIC LTDA, CNPJ nº 06.736.219/0001-30, com sede na R. Pe. Cícero, nº 759, Centro, CEP 63010-020, Juazeiro do Norte-CE";
 const LGPD_EMAIL = "dpo@laboratoriolamic.com.br";   // e-mail do Encarregado (DPO)
@@ -259,6 +259,7 @@ const DOCS_LGPD = {
   privacidade: {titulo: "Política de privacidade", sub: "Como a LAMIC trata os dados de quem usa o Sistema de Termos", secoes: () => [
     ["Quem é o controlador", `<p>O ${LAMIC_ID} (“LAMIC”) é o controlador dos dados pessoais tratados no Sistema de Termos. Esta política trata dos dados dos colaboradores que usam o painel. Os dados dos pacientes que assinam termos seguem o Aviso de Privacidade apresentado ao próprio paciente no momento da assinatura.</p>`],
     ["Quais dados são tratados", `<ul><li><b>Cadastro:</b> nome, e-mail, unidade e perfil de acesso. O e-mail serve para entrar no sistema e para receber o link de confirmação do cadastro e o link para criar uma senha nova.</li>
+      <li><b>Perfil (opcional):</b> telefone e o texto “Sobre”, só se você mesmo preencher no seu perfil. Só você e o administrador geral do sistema veem esses dados, e você pode alterá-los ou apagá-los quando quiser.</li>
       <li><b>Senha:</b> guardada pelo Firebase Authentication (Google) apenas de forma criptografada. Nem a LAMIC nem o sistema têm acesso a ela.</li>
       <li><b>Registros de uso:</b> data, hora, usuário e unidade das ações feitas no sistema, como entrar, gerar ou cancelar links, baixar termos assinados e alterar configurações.</li>
       <li><b>Segurança:</b> o número de senhas erradas e o horário de um eventual bloqueio temporário.</li>
@@ -266,6 +267,7 @@ const DOCS_LGPD = {
       <li><b>Dados técnicos de conexão:</b> endereço IP e tipo de navegador, recebidos pelos provedores do item 5 para entregar as páginas e proteger os serviços. O sistema não grava o endereço IP dos colaboradores.</li></ul>`],
     ["Para que os dados são usados", `<ul><li>Identificar quem acessa e liberar só o que cada perfil e cada unidade podem ver;</li>
       <li>Analisar e autorizar os pedidos de cadastro;</li>
+      <li>Permitir que o administrador fale com você pelo telefone que você informar no perfil, se informar;</li>
       <li>Registrar e comprovar as ações feitas no sistema, inclusive em auditorias e na defesa de direitos;</li>
       <li>Proteger o sistema contra acessos indevidos, fraudes e tentativas de adivinhar senhas;</li>
       <li>Cumprir obrigações legais e regulatórias e atender requisições de autoridades.</li></ul>`],
@@ -279,6 +281,7 @@ const DOCS_LGPD = {
       <li>Autoridades públicas, quando houver obrigação legal ou ordem judicial.</li></ul>
       <p>Os provedores atuam como operadores, sob as instruções da LAMIC. Seus servidores podem ficar fora do Brasil; essa transferência internacional segue o art. 33 da LGPD e as garantias contratuais desses provedores. A LAMIC não vende dados pessoais e não os usa para publicidade.</p>`],
     ["Por quanto tempo os dados são guardados", `<ul><li><b>Cadastro:</b> enquanto o acesso estiver ativo. Depois que o acesso é encerrado, o registro fica inativo, para identificar o autor das ações já registradas.</li>
+      <li><b>Telefone e “Sobre”:</b> até você apagar, ou até o acesso ser encerrado, quando são apagados.</li>
       <li><b>Registros de uso e pedidos de cadastro:</b> pelo tempo necessário à segurança e à comprovação dos atos praticados, observados os prazos legais de guarda dos documentos a que se referem.</li>
       <li><b>Senhas erradas:</b> até a próxima entrada correta ou o fim do bloqueio.</li></ul>
       <p>Encerrados os prazos, os dados são eliminados ou anonimizados, salvo as hipóteses de conservação do art. 16 da LGPD.</p>`],
@@ -511,10 +514,6 @@ const enviarConfirmacao = u => { auth.languageCode = "pt-BR"; return u.sendEmail
 /* Endereço do botão "Continuar" da página do Firebase: volta para o login deste sistema, com o e-mail */
 const linkDeVolta = (q, email) => ({url: location.origin + location.pathname.replace(/[^/]*$/, "") + "?" + q + "&e=" + encodeURIComponent(normEmail(email))});
 const MSG_CONFIRMADO = "E-mail confirmado! Entre com o seu e-mail e a senha. Se o cadastro ainda aguarda o administrador, você consegue entrar assim que ele autorizar.";
-const MSG_TROCADO = "E-mail trocado! Agora entre com o e-mail novo e a sua senha de sempre.";
-const MSG_DESFEITO = "Pronto: o seu e-mail de login voltou a ser este. Se você não pediu a troca, crie uma senha nova em “Esqueci a senha”.";
-/* Troca do próprio e-mail (no perfil): o Firebase manda o link para o e-mail novo e o login só muda depois do clique */
-const enviarTrocaEmail = (u, novo) => { auth.languageCode = "pt-BR"; return u.verifyBeforeUpdateEmail(novo, linkDeVolta("email=trocado", novo)); };
 const CHAVE_SENHA_NOVA = "lamic_senha_nova";   // e-mail que acabou de criar a senha nova: libera 1 tentativa mesmo com o bloqueio
 
 /* =====================================================
@@ -522,14 +521,14 @@ const CHAVE_SENHA_NOVA = "lamic_senha_nova";   // e-mail que acabou de criar a s
    Hoje o link do e-mail abre a página do Firebase: a pessoa cria a senha (ou confirma o e-mail) lá
    e o botão "Continuar" volta para cá com ?senha=nova&e=… ou ?email=confirmado&e=… (linkDeVolta).
    Se a URL de ação do Firebase apontar para esta página, o link chega aqui com ?mode=resetPassword
-   ou ?mode=verifyEmail e o código (oobCode), e as telas são as deste sistema. A troca do próprio
-   e-mail vem como ?mode=verifyAndChangeEmail (ou ?email=trocado) e o "desfazer" como ?mode=recoverEmail.
+   ou ?mode=verifyEmail e o código (oobCode), e as telas são as deste sistema. O e-mail de acesso
+   não muda pelo sistema, então não há link de troca de e-mail.
    O endereço é limpo na hora, para o código não ficar no histórico. Ao terminar, volta para o login.
    ===================================================== */
 let acaoEmail = (() => {
   try {
     const q = new URLSearchParams(location.search), modo = q.get("mode"), codigo = q.get("oobCode");
-    const volta = q.get("senha") === "nova" ? "voltouSenha" : q.get("email") === "confirmado" ? "voltouEmail" : q.get("email") === "trocado" ? "voltouTroca" : "";
+    const volta = q.get("senha") === "nova" ? "voltouSenha" : q.get("email") === "confirmado" ? "voltouEmail" : "";
     if (!(modo && codigo) && !volta) return null;
     history.replaceState(null, "", location.pathname + location.hash);
     if (volta){ const e = normEmail(q.get("e")); return {modo: volta, email: emailValido(e) ? e : "", aberta: false}; }
@@ -554,7 +553,6 @@ async function telaAcaoEmail(){
     return voltarAoLogin(a.email, "Senha nova criada. Entre com ela.", true);
   }
   if (a.modo === "voltouEmail") return voltarAoLogin(a.email, MSG_CONFIRMADO, true);
-  if (a.modo === "voltouTroca") return voltarAoLogin(a.email, MSG_TROCADO, true);
   telaEntrada(CARREGANDO_AU);
   if (a.modo === "resetPassword"){
     let email = "";
@@ -567,15 +565,6 @@ async function telaAcaoEmail(){
       const info = await auth.checkActionCode(a.codigo);
       await auth.applyActionCode(a.codigo);
       return voltarAoLogin(normEmail(info && info.data && info.data.email), MSG_CONFIRMADO, true);
-    } catch(e){ return linkInvalido(e, false); }
-  }
-  // troca do e-mail pelo próprio perfil (verifyAndChangeEmail, no e-mail novo) e o "desfazer" que o Firebase manda ao e-mail antigo (recoverEmail)
-  if (a.modo === "verifyAndChangeEmail" || a.modo === "recoverEmail"){
-    try {
-      const info = await auth.checkActionCode(a.codigo);
-      await auth.applyActionCode(a.codigo);
-      const em = normEmail(info && info.data && info.data.email);
-      return voltarAoLogin(em, a.modo === "recoverEmail" ? MSG_DESFEITO : MSG_TROCADO, true);
     } catch(e){ return linkInvalido(e, false); }
   }
   linkInvalido(null, false);
@@ -798,7 +787,8 @@ async function pedirConfirmacao(u){
   okLogin = false; emailLogin = u.email || emailLogin;
   await auth.signOut();
 }
-/* Trocou o próprio e-mail pelo link: o cadastro e o registro do login passam para o e-mail novo.
+/* O e-mail de acesso não muda pelo sistema. Se a equipe de TI trocar o e-mail da conta direto no Firebase
+   (Authentication), na entrada seguinte o cadastro e o registro do login passam para o e-mail novo.
    As regras só deixam gravar o e-mail da conta que entrou (e apagar o registro do e-mail antigo dela). */
 async function sincronizarEmail(u, p){
   const novo = normEmail(u.email), antigo = normEmail(p.email);
@@ -810,7 +800,7 @@ async function sincronizarEmail(u, p){
     if (la && la.uid === u.uid) up[chaveLogin(antigo)] = null;
     await db.ref().update(up);
     p.email = novo;
-    auditar("USUARIO_SALVO", {}, `e-mail de login trocado: ${antigo} → ${novo} (confirmado pelo link, pelo próprio usuário)`, u.uid);
+    auditar("USUARIO_SALVO", {}, `e-mail de login trocado: ${antigo} → ${novo} (a conta do Firebase já estava com o e-mail novo)`, u.uid);
   } catch(e){ registrarErro("troca do e-mail", e); }
 }
 async function aoMudarLogin(u){
@@ -824,7 +814,7 @@ async function aoMudarLogin(u){
       if (!u.emailVerified){ await pedirConfirmacao(u); return; }   // o painel só abre com o e-mail confirmado
       if (p && p.ativo === true && !p.substituido && !p.apagado) perfil = p;
       else { msgLogin = p ? "Seu usuário não tem acesso liberado ao painel. Fale com o administrador." : await situacaoDoCadastro(u.uid); okLogin = false; await auth.signOut(); return; }
-      if (normEmail(u.email) !== normEmail(p.email)) await sincronizarEmail(u, p);   // trocou o e-mail pelo link do perfil
+      if (normEmail(u.email) !== normEmail(p.email)) await sincronizarEmail(u, p);   // o e-mail da conta foi trocado no Firebase
       let novo = false; try { novo = sessionStorage.getItem("lamic_login_novo") === "1"; sessionStorage.removeItem("lamic_login_novo"); } catch(e){}
       if (novo){ auditar("LOGIN", {}, `Ciente dos Termos de uso, da Política de privacidade e do uso de cookies (versão ${LGPD_VERSAO})`); db.ref(chaveLogin(u.email) + "/falhas").set({n: 0}).catch(() => {}); }   // zera as tentativas erradas
       await ouvirConfig();
@@ -1595,16 +1585,16 @@ function termosDoUsuario(u){
 }
 const buscaUsuario = (u, q) => !q || String(u.nome).toLowerCase().includes(q) || String(u.email || "").includes(q);
 
-/* Status do usuário: Ativo (verde), Bloqueado (amarelo: 5 senhas erradas seguidas, por 30 minutos,
-   em logins/{e-mail}/falhas/ate) e Desativado (vermelho: desligado pelo administrador, ativo = false).
-   Apagado e trocado por um e-mail novo ficam como Apagado. */
-let travas = {}, travasEm = {};   // uid: até quando o login está bloqueado; uid: quando foi lido
+/* Status do usuário, como no Gestão TI: Ativo (verde), Senha travada (amarelo: 5 senhas erradas seguidas,
+   por 30 minutos, em logins/{e-mail}/falhas/ate) e Bloqueado (vermelho: bloqueado pelo administrador,
+   ativo = false). Apagado e trocado por um e-mail novo ficam como Apagado. */
+let travas = {}, travasEm = {};   // uid: até quando o login está travado; uid: quando foi lido
 const travaDe = u => { const t = Number(travas[u.uid]) || 0; return t > agoraServidor() ? t : 0; };
-const situacaoUsuario = u => u.apagado || u.substituido ? "Apagado" : u.ativo !== true ? "Desativado" : travaDe(u) ? "Bloqueado" : "Ativo";
-const CLASSE_SITUACAO = {Ativo: "ok", Bloqueado: "bloq", Desativado: "desat", Apagado: "apag"};
-const DICA_SITUACAO = {Ativo: "Entra no sistema", Desativado: "Desligado pelo administrador: não entra no sistema", Apagado: "Não entra no sistema"};
+const situacaoUsuario = u => u.apagado || u.substituido ? "Apagado" : u.ativo !== true ? "Bloqueado" : travaDe(u) ? "Senha travada" : "Ativo";
+const CLASSE_SITUACAO = {Ativo: "ok", "Senha travada": "bloq", Bloqueado: "desat", Apagado: "apag"};
+const DICA_SITUACAO = {Ativo: "Entra no sistema", Bloqueado: "Bloqueado pelo administrador: não entra no sistema", Apagado: "Não entra no sistema"};
 const pilulaSituacao = u => {
-  const s = situacaoUsuario(u), dica = s === "Bloqueado" ? `Senhas erradas: o login fica bloqueado até ${fmtHora(travaDe(u))}` : DICA_SITUACAO[s];
+  const s = situacaoUsuario(u), dica = s === "Senha travada" ? `Senhas erradas: o login fica travado até ${fmtHora(travaDe(u))}` : DICA_SITUACAO[s];
   return `<span class="su ${CLASSE_SITUACAO[s]}" title="${esc(dica)}">${esc(s)}</span>`;
 };
 /* Lê o bloqueio por senhas erradas de cada usuário (cada um no máximo a cada 30 s) e chama depois() quando chega */
@@ -1616,11 +1606,11 @@ function lerTravas(lista, depois){
     .then(s => { travas[u.uid] = Number(s.val()) || 0; }).catch(() => {})))
     .then(() => { if (depois) depois(); });
 }
-/* O administrador tira o bloqueio das senhas erradas na hora (a pessoa entra com a senha de sempre) */
-async function desbloquearLogin(u){
+/* Liberar login: o administrador apaga as senhas erradas na hora (a pessoa entra com a senha de sempre) */
+async function liberarLogin(u){
   await db.ref(chaveLogin(u.email) + "/falhas").remove();
   travas[u.uid] = 0;
-  auditar("USUARIO_SALVO", {}, `${u.email} · login desbloqueado (senhas erradas)`, u.uid);
+  auditar("USUARIO_SALVO", {}, `${u.email} · login liberado (senhas erradas apagadas)`, u.uid);
 }
 
 /* Cartões no desenho do Gestão TI: iniciais, nome, e-mail, perfil, unidade e a seta. A aba Grupos
@@ -1663,10 +1653,10 @@ function gruposUsuarios(l, mostrarVazios){
 function cfgUsuarios(){
   $("#cfgCorpo").innerHTML = `<div class="filtros"><input id="uBusca" placeholder="Buscar por nome ou e-mail" aria-label="Buscar usuário">
       <select id="uFiltro" aria-label="Perfil"><option value="">Todos os perfis</option>${Object.entries(NOME_PERFIL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
-      <select id="uStatus" aria-label="Status"><option value="">Todos os status</option><option value="Ativo">Ativos</option><option value="Bloqueado">Bloqueados</option><option value="Desativado">Desativados</option></select>
+      <select id="uStatus" aria-label="Status"><option value="">Todos os status</option><option value="Ativo">Ativos</option><option value="Senha travada">Senha travada</option><option value="Bloqueado">Bloqueados</option></select>
       <small id="uConta"></small></div>
     <div id="uGrupos" class="ugs"><p class="vazio">Carregando…</p></div>
-    <p class="hint">Clique num usuário para ver os acessos, mudar o perfil ou a unidade, enviar o link de senha nova, desativar ou apagar. Status: <b>Ativo</b> entra no sistema; <b>Bloqueado</b> errou a senha 5 vezes e espera 30 minutos (ou cria uma senha nova); <b>Desativado</b> foi desligado pelo administrador. Para cadastrar um usuário, use <a href="#configuracoes/usuario/gerenciar">Gerenciar</a>.</p>`;
+    <p class="hint">Clique num usuário para ver os acessos, mudar o perfil ou a unidade, enviar o link de senha nova, bloquear ou apagar. Status: <b>Ativo</b> entra no sistema; <b>Senha travada</b> errou a senha 5 vezes e espera 30 minutos (ou cria uma senha nova); <b>Bloqueado</b> foi bloqueado pelo administrador. Para cadastrar um usuário, use <a href="#configuracoes/usuario/gerenciar">Gerenciar</a>.</p>`;
   const el = $("#uGrupos");
   const desenhar = erro => {
     if (!el.isConnected) return;
@@ -1684,9 +1674,11 @@ function cfgUsuarios(){
 /* O que o usuário pode fazer: painel, unidade e as permissões do perfil (as mesmas de Permissões) */
 function acessosUsuario(u){
   const todas = u.unidade === "TODAS", sim = u.ativo === true;
+  // só a cor (verde ou vermelho) e o nome; o "liberado" ou "sem acesso" fica para o leitor de tela
+  const est = `<span class="au-oculto">: ${sim ? "liberado" : "sem acesso"}</span>`;
   const areas = `<div class="ua">
-      <div class="ua-i ${sim ? "sim" : "nao"}"><b>${sim ? "✓" : "✕"} Painel</b><span>${sim ? "Entra no sistema" : "Desativado: não entra no sistema"}</span></div>
-      <div class="ua-i ${sim ? "sim" : "nao"}"><b>${sim ? "✓" : "✕"} ${todas ? "Todas as unidades" : "Unidade"}</b><span>${esc(todas ? "Links de todas as unidades" : "Links da unidade " + nomeUn(u.unidade))}</span></div></div>`;
+      <div class="ua-i ${sim ? "sim" : "nao"}"><b>Painel${est}</b><span>${sim ? "Entra no sistema" : "Bloqueado: não entra no sistema"}</span></div>
+      <div class="ua-i ${sim ? "sim" : "nao"}"><b>${todas ? "Todas as unidades" : "Unidade"}${est}</b><span>${esc(todas ? "Links de todas as unidades" : "Links da unidade " + nomeUn(u.unidade))}</span></div></div>`;
   if (u.perfil === "ADMIN") return areas + `<p class="ua-nota">${todas ? "Administrador de Todas as unidades tem acesso a tudo: atendimento, relatórios, usuários, termos e configurações."
     : "Administrador de uma unidade tem todas as ações de termo, só da unidade dele. Usuários, termos e configurações ficam com o administrador de Todas as unidades."}</p>`;
   // só o ícone: V verde (pode) ou X vermelho (não pode); o texto fica para o leitor de tela e na dica do mouse
@@ -1701,7 +1693,7 @@ function acessosUsuario(u){
 function abrirUsuario(uid){
   let u = listaUsuarios.find(x => x.uid === uid); if (!u) return;
   const eu = u.uid === usuarioFb.uid;
-  const j = abrirJanela({id: "janUsuario", titulo: u.nome + (eu ? " (você)" : ""), avatar: iniciais(u.nome), classe: "jan-m jan-u"});
+  const j = abrirJanela({id: "janUsuario", titulo: u.nome + (eu ? " (você)" : ""), avatar: iniciais(u.nome), classe: "jan-m jan-u jan-usr"});
   let desde = u.criadoEm || 0;
   if (!desde) db.ref("cadastros/" + uid + "/em").once("value").then(s => { desde = s.val() || 0; const d = $("#udDesde", j.corpo); if (d) d.textContent = soData(desde); }).catch(() => {});
   const aviso = t => { const s = $("#udOk", j.corpo); if (!s) return; s.textContent = t; clearTimeout(s._t); s._t = setTimeout(() => { s.textContent = ""; }, 4000); };
@@ -1731,8 +1723,8 @@ function abrirUsuario(uid){
       <section class="ud-sec"><div class="ud-sec-cab"><h3>Acessos</h3>${eu ? "" : `<button type="button" class="sec" id="udEditar">${ICON.lapis} Editar acesso e termos</button>`}</div>${acessosUsuario(u)}</section>
       <div class="ud-pe"><span class="ud-ok" id="udOk" role="status"></span><div class="ud-bts">
         <button type="button" class="sec" id="uSenha" title="${eu ? "Troque a sua senha informando a senha atual" : "Manda para o e-mail da pessoa o link para criar uma senha nova (vale 1 hora)"}">${IC_U.chave} ${eu ? "Alterar senha" : "Redefinir senha"}</button>
-        ${eu ? "" : `${travado ? `<button type="button" class="sec" id="udDestrava" title="Tira o bloqueio das senhas erradas: a pessoa entra com a senha de sempre">${IC_U.desbloq} Desbloquear</button>` : ""}
-          <button type="button" class="sec${u.ativo ? " bloq" : ""}" id="udBloq">${u.ativo ? IC_U.bloq + " Desativar" : IC_U.desbloq + " Ativar"}</button>
+        ${eu ? "" : `${travado ? `<button type="button" class="sec" id="udDestrava" title="Apaga as senhas erradas: a pessoa entra na hora com a senha de sempre">${IC_U.desbloq} Liberar login</button>` : ""}
+          <button type="button" class="sec${u.ativo ? " bloq" : ""}" id="udBloq">${u.ativo ? IC_U.bloq + " Bloquear" : IC_U.desbloq + " Desbloquear"}</button>
           <button type="button" class="sec perigo" id="udApagar">${ICON.lixo} Apagar</button>`}</div></div>`;
     $("#uSenha", j.corpo).onclick = async () => {
       if (eu){ j.fechar(); return abrirTrocaSenha(); }
@@ -1761,16 +1753,16 @@ function abrirUsuario(uid){
         acao: async () => { await gravar({perfil: novo}); depois({perfil: novo}, "Perfil salvo", detalhe); return true; }});
     };
     $("#udBloq", j.corpo).onclick = () => {
-      if (!u.ativo) return salvar({ativo: true}, "Usuário ativado", "ativado");
-      confirmar({titulo: "Desativar usuário", sub: `${u.nome} · ${u.email}`, icone: IC_U.bloq, botao: "Desativar",
-        texto: "A pessoa perde o acesso ao painel na hora, até ser ativada de novo. O cadastro e o que ela fez continuam guardados.",
-        acao: async () => { await gravar({ativo: false}); depois({ativo: false}, "Usuário desativado", "desativado"); return true; }});
+      if (!u.ativo) return salvar({ativo: true}, "Usuário desbloqueado", "desbloqueado");
+      confirmar({titulo: "Bloquear usuário", sub: `${u.nome} · ${u.email}`, icone: IC_U.bloq, botao: "Bloquear",
+        texto: "A pessoa perde o acesso ao painel na hora, até ser desbloqueada. O cadastro e o que ela fez continuam guardados.",
+        acao: async () => { await gravar({ativo: false}); depois({ativo: false}, "Usuário bloqueado", "bloqueado"); return true; }});
     };
     const bd = $("#udDestrava", j.corpo);
     if (bd) bd.onclick = async () => {
       if (bd.disabled) return; bd.disabled = true;
-      try { await comCarga("Desbloqueando…", () => desbloquearLogin(u)); pintar(); aviso("✓ login desbloqueado"); toast("Login desbloqueado: " + u.nome); }
-      catch(e){ toast("Não foi possível desbloquear: " + msgErro(e), true); if (bd.isConnected) bd.disabled = false; }
+      try { await comCarga("Liberando o login…", () => liberarLogin(u)); pintar(); aviso("✓ login liberado"); toast("Login liberado: " + u.nome); }
+      catch(e){ toast("Não foi possível liberar o login: " + msgErro(e), true); if (bd.isConnected) bd.disabled = false; }
     };
   }
   pintar();
@@ -1820,7 +1812,7 @@ function cfgGerenciar(){
         <button type="button" class="linha-txt ul-abre livre" data-act="ver" aria-label="${esc(u.nome)}: ver acessos e ações"><b>${esc(u.nome)}${eu ? " <small>(você)</small>" : ""}</b><small class="u-email">${esc(u.email)}</small>${chipsUsuario(u, true)}</button>
         <div class="linha-acoes"><button type="button" class="ic" data-act="editar" aria-label="Editar ${esc(u.nome)}"${trava || ' title="Editar usuário"'}>${ICON.lapis}</button>
           <button type="button" class="ic perigo" data-act="apagar" aria-label="Apagar ${esc(u.nome)}"${trava || ' title="Apagar usuário"'}>${ICON.lixo}</button></div></li>`; }).join("")}</ul>`;
-    lerTravas(listaUsuarios, () => desenhar(""));   // o status Bloqueado (senhas erradas) chega depois e redesenha
+    lerTravas(listaUsuarios, () => desenhar(""));   // o status Senha travada (senhas erradas) chega depois e redesenha
   };
   ouvirUsuarios(desenhar);
   $("#uBusca").oninput = () => desenhar("");
@@ -1857,8 +1849,8 @@ function formUsuario(u, pedido = null){
   const un = pedido ? pedido.unidade : novo ? "TODAS" : u.unidade, faltaUn = un !== "TODAS" && !UNIDADES.some(x => x[0] === un);
   const optsUn = `<option value="TODAS">Todas as unidades</option>` + UNIDADES.map(x => `<option value="${esc(x[0])}">${esc(x[0])} – ${esc(x[1])}</option>`).join("") + (faltaUn ? `<option value="${esc(un)}">${esc(un)} (unidade apagada)</option>` : "");
   const modelos = todosModelos().filter(m => !m.removido);
-  // Editar: só unidade, perfil, ativo e termos; nome e e-mail mudam no perfil da pessoa
-  const dados = u && !pedido ? `<p class="hint fu-perfil">Nome e e-mail mudam no perfil da pessoa: <a href="#configuracoes/usuario/perfil/${esc(encodeURIComponent(u.uid))}" id="fuPerfil">abrir o perfil de ${esc(u.nome)}</a>.</p>`
+  // Editar: só unidade, perfil, ativo e termos; o nome muda no perfil da pessoa e o e-mail não muda (como no Gestão TI)
+  const dados = u && !pedido ? `<p class="hint fu-perfil">O nome muda no perfil da pessoa (<a href="#configuracoes/usuario/perfil/${esc(encodeURIComponent(u.uid))}" id="fuPerfil">abrir o perfil de ${esc(u.nome)}</a>). O e-mail de acesso não pode ser trocado.</p>`
     : `<label>Nome <input id="fuNome" maxlength="80" autocomplete="off" placeholder="Ex.: Maria – Recepção Salesianos"></label>
       <label>E-mail <input id="fuEmail" type="email" maxlength="120" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="email" placeholder="Ex.: maria.souza@gmail.com" ${novo ? "" : "disabled"}></label>
       <small class="hint campo-dica">${pedido ? "Informado pela pessoa no cadastro. Ela entra com ele e com a senha que criou, depois de confirmar o e-mail pelo link que recebeu."
@@ -1868,7 +1860,7 @@ function formUsuario(u, pedido = null){
       <div class="grid2"><label>Unidade <select id="fuUn">${optsUn}</select></label>
         <label>Perfil <select id="fuPerf">${Object.entries(NOME_PERFIL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label></div>
       <p class="hint" id="fuPerfDica"></p>
-      ${pedido ? "" : linhaChave("Usuário ativo", "Desativado, não consegue entrar no painel.", interruptor('id="fuAtivo"', novo || u.ativo === true, "Usuário ativo"))}`)}
+      ${pedido ? "" : linhaChave("Usuário ativo", "Desligado, a pessoa fica Bloqueada e não consegue entrar no painel.", interruptor('id="fuAtivo"', novo || u.ativo === true, "Usuário ativo"))}`)}
     ${secaoJanela(ICON.file, "Termos que pode gerar", `
       ${linhaChave("Todos os termos", "Inclui os termos que forem cadastrados depois.", interruptor('id="fuTodos"', !u || !u.termos, "Todos os termos"))}
       <ul class="fu-termos" id="fuTermos">${modelos.map(m => `<li><label class="chk"><input type="checkbox" value="${esc(familiaDe(m))}" ${u && u.termos && u.termos[familiaDe(m)] ? "checked" : ""}><span>${esc(m.nome)}${m.ativo ? "" : " <small>(inativo)</small>"}</span></label></li>`).join("") || '<li class="vazio">Nenhum termo cadastrado.</li>'}</ul>`)}
@@ -1893,7 +1885,7 @@ function formUsuario(u, pedido = null){
       if (!l.length) return err("Escolha pelo menos um termo ou ligue “Todos os termos”.");
       termos = Object.fromEntries(l.map(k => [k, true]));
     }
-    const resumo = `${unidade} · ${perf} · ${ativo ? "ativo" : "desativado"} · termos: ${termos ? Object.keys(termos).join(", ") : "todos"}`;
+    const resumo = `${unidade} · ${perf} · ${ativo ? "ativo" : "bloqueado"} · termos: ${termos ? Object.keys(termos).join(", ") : "todos"}`;
     if (pedido){   // a conta já existe: cria o registro do usuário e fecha o pedido, numa gravação só
       err(""); b.disabled = true; b.textContent = "Autorizando…"; mostrarCarga("Autorizando o acesso…");
       try {
@@ -1953,49 +1945,24 @@ function apagarUsuario(u, depois){
   confirmar({titulo: "Apagar usuário", sub: `${u.nome} · ${u.email}`, botao: "Apagar usuário",
     texto: "A pessoa perde o acesso ao painel na hora e sai da lista. O que ela fez continua no histórico. Para dar o acesso de novo, cadastre o mesmo e-mail em Novo usuário.",
     acao: async () => {
-      await db.ref().update({["usuarios/" + u.uid + "/ativo"]: false, ["usuarios/" + u.uid + "/apagado"]: true, [chaveLogin(u.email)]: null});
+      // o telefone e o "Sobre" (opcionais) saem junto; nome e e-mail ficam para identificar o autor do que já foi registrado
+      await db.ref().update({["usuarios/" + u.uid + "/ativo"]: false, ["usuarios/" + u.uid + "/apagado"]: true,
+        ["usuarios/" + u.uid + "/tel"]: null, ["usuarios/" + u.uid + "/sobre"]: null, [chaveLogin(u.email)]: null});
       auditar("USUARIO_SALVO", {}, "apagado: " + u.email, u.uid); toast("Usuário " + u.nome + " apagado");
       if (depois) depois();   // fecha a janela do usuário, se ela estava aberta
       return true;
     }});
 }
-/* O administrador troca o e-mail de outra pessoa: o navegador não muda o login de outra conta no
-   Firebase, então o sistema cria o acesso no e-mail novo (com o mesmo nome, unidade, perfil, status
-   e termos, e com as mudanças em "muda"), desliga o antigo (substituido) e liga os dois: o novo guarda
-   os anteriores (o histórico continua no perfil) e o antigo aponta para o novo. Devolve o uid novo. */
-async function trocarEmailUsuario(u, email, muda = {}){
-  if (listaUsuarios.some(x => x.uid !== u.uid && normEmail(x.email) === email)) throw new Error("Já existe um usuário com este e-mail.");
-  if (pedidosCadastro.some(x => normEmail(x.email) === email)) throw new Error("Alguém já pediu cadastro com este e-mail. Autorize ou recuse o pedido em Gerenciar.");
-  const l = (await db.ref(chaveLogin(email)).once("value")).val();
-  if (l && l.uid && l.uid !== u.uid && listaUsuarios.some(x => x.uid === l.uid)) throw new Error("Já existe um usuário com este e-mail.");
-  const base = Object.assign({}, u, muda);
-  let uid;
-  try { uid = await criarContaAuth(email, base.nome); }
-  catch(e){
-    if (!/email-already-in-use/.test(e && e.code || "")) throw e;
-    uid = await contaAntiga(email);   // e-mail de um usuário apagado ou de um cadastro recusado: reaproveita a conta
-    if (!uid) throw new Error("Este e-mail já tem uma conta no Firebase, mas sem usuário no sistema. Peça à equipe de TI para apagar a conta em Firebase → Authentication e tente de novo.");
-    if (uid === u.uid || listaUsuarios.some(x => x.uid === uid)) throw new Error("Já existe um usuário com este e-mail.");
-  }
-  const reg = {nome: base.nome, email, unidade: base.unidade, perfil: base.perfil, ativo: base.ativo === true,
-    criadoEm: u.criadoEm || TS(), anterior: u.uid, anteriores: Object.assign({}, u.anteriores || {}, {[u.uid]: true})};
-  if (base.termos) reg.termos = base.termos;
-  const up = {["usuarios/" + uid]: reg, ["usuarios/" + u.uid + "/ativo"]: false, ["usuarios/" + u.uid + "/substituido"]: true,
-    ["usuarios/" + u.uid + "/substituidoPor"]: uid, [chaveLogin(email)]: {email, uid}};
-  const la = (await db.ref(chaveLogin(u.email)).once("value")).val();
-  if (la && la.uid === u.uid) up[chaveLogin(u.email)] = null;   // o e-mail antigo deixa de entrar
-  await db.ref().update(up);
-  return uid;
-}
-
 /* ---------- Perfil e atividade ----------
    #perfil: o próprio perfil, para qualquer usuário (clicar na bolinha da barra lateral).
    #configuracoes/usuario/perfil/{uid}: o administrador geral vendo o perfil de outra pessoa.
    Como no Gestão TI: cartão com a pessoa e, na lateral, Sobre, Atividade e a senha.
    Sobre: clicar num dado abre a edição e "Salvar alterações" grava tudo de uma vez. A própria pessoa
-   muda o nome e o e-mail (o e-mail pelo link que o Firebase manda ao e-mail novo; as regras não deixam
-   mudar mais nada). O administrador geral muda nome, e-mail, unidade, perfil, status e termos de outra
-   pessoa; o e-mail novo cria o acesso novo (trocarEmailUsuario). Atividade: os números da pessoa em 2x2.
+   muda o nome, o telefone e o texto "Sobre" (os dois opcionais); as regras não deixam mudar mais nada.
+   O telefone e o "Sobre" só a própria pessoa preenche. O administrador geral muda nome, status e
+   termos de outra pessoa. Como no Gestão TI, o e-mail de acesso não muda (nem pela pessoa, nem pelo
+   administrador). Perfil e unidade não mudam aqui: só em Configurações → Usuários (janela do usuário
+   e Editar), com o administrador geral. Atividade: os números da pessoa em 2x2.
    Ao lado, o histórico: "Todas as atividades" para o administrador geral (o único que as regras deixam
    ler os registros de todos), com filtro por pessoa e por evento; "Minhas atividades" para os outros.
    Os registros da pessoa juntam os do acesso antigo, quando o e-mail foi trocado (anteriores). */
@@ -2017,13 +1984,19 @@ const rotuloDia = t => {
   return s.charAt(0).toUpperCase() + s.slice(1);
 };
 const chavesTermos = t => t ? Object.keys(t).filter(k => t[k] === true).sort().join(",") : "*";
-const CAMPOS_PERFIL = [["nome", "Nome"], ["email", "E-mail"], ["unidade", "Unidade"], ["perfil", "Perfil"], ["ativo", "Status"], ["termos", "Termos que pode gerar"]];
+const CAMPOS_PERFIL = [["nome", "Nome"], ["email", "E-mail"], ["tel", "Telefone"], ["sobre", "Sobre"], ["unidade", "Unidade"], ["perfil", "Perfil"], ["ativo", "Status"], ["termos", "Termos que pode gerar"]];
+// o que a própria pessoa muda no perfil (o telefone e o "Sobre" são opcionais; o e-mail não muda)
+const EDITA_PROPRIO = ["nome", "tel", "sobre"];
+// o que o administrador geral muda no perfil de outra pessoa (perfil e unidade ficam só em Configurações → Usuários)
+const EDITA_NO_PERFIL = ["nome", "ativo", "termos"];
+// telefone: só números, espaço, ponto, ( ), + e -, como nas regras do banco
+const TEL_OK = /^[0-9()+. -]{6,30}$/;
 // o uid da pessoa e os dos acessos antigos dela (antes de trocar o e-mail)
 const uidsDaPessoa = x => [x.uid].concat(Object.keys(x.anteriores || {}).filter(a => a !== x.uid));
 
 function telaPerfilUsuario(uid, proprio = false){
   const eu = uid === usuarioFb.uid, admin = ehAdminGeral();
-  let aba = "sobre", u = null, carregou = false, erroU = "", desde = null, emailPendente = "";
+  let aba = "sobre", u = null, carregou = false, erroU = "", desde = null;
   // os registros da pessoa: os números da Atividade e, para quem não é administrador geral, o histórico ao lado
   let evs = null, erroEv = "", limite = LOTE_ATIVIDADE, acabou = false, lendo = false;
   // o histórico ao lado: Todas as atividades (administrador geral, já filtrado pela pessoa no perfil de outra) ou Minhas atividades
@@ -2037,25 +2010,26 @@ function telaPerfilUsuario(uid, proprio = false){
     + `<div class="cfg"><div class="pp" id="ppCorpo"><p class="vazio">Carregando…</p></div></div>`;
   const el = $("#ppCorpo");
   const morto = () => !!(u.apagado || u.substituido);
-  const podeEditar = c => !!u && !morto() && (eu ? c === "nome" || c === "email" : admin && CAMPOS_PERFIL.some(x => x[0] === c));
+  const podeEditar = c => !!u && !morto() && (eu ? EDITA_PROPRIO.includes(c) : admin && EDITA_NO_PERFIL.includes(c));
   const podeSenha = () => !!u && !morto() && (eu || admin);
-  const valor = c => c === "nome" ? u.nome : c === "email" ? u.email : c === "unidade" ? nomeUn(u.unidade)
+  const valor = c => c === "nome" ? u.nome : c === "email" ? u.email : c === "tel" ? u.tel || "" : c === "sobre" ? u.sobre || "" : c === "unidade" ? nomeUn(u.unidade)
     : c === "perfil" ? (NOME_PERFIL[u.perfil] || u.perfil) : c === "ativo" ? situacaoUsuario(u) : termosDoUsuario(u);
 
   /* ----- Sobre ----- */
   const linha = (c, rot) => {
-    const v = valor(c), mostra = c === "ativo" ? pilulaSituacao(u) : esc(v);   // o status vai com a cor
-    let dd = podeEditar(c) ? `<button type="button" class="pp-valor livre" data-campo="${c}" title="Clique para editar" aria-label="${esc(rot)}: ${esc(v)}. Clique para editar"><span>${mostra}</span>${ICON.lapis}</button>` : mostra;
-    if (c === "email" && emailPendente) dd += `<small class="pp-pend">Aguardando você clicar no link enviado para ${esc(emailPendente)}</small>`;
-    if (c === "ativo" && admin && !eu && !morto() && travaDe(u)) dd += `<button type="button" class="sec pp-destrava" data-destrava title="Tira o bloqueio das senhas erradas: a pessoa entra com a senha de sempre">${IC_U.desbloq} Desbloquear</button>`;
+    // o status vai com a cor; o telefone e o "Sobre" em branco aparecem como "Não informado"
+    const v = valor(c), vazio = !v && (c === "tel" || c === "sobre");
+    const mostra = c === "ativo" ? pilulaSituacao(u) : vazio ? '<span class="pp-vazio">Não informado</span>' : c === "sobre" ? `<span class="pp-multi">${esc(v)}</span>` : esc(v);
+    let dd = podeEditar(c) ? `<button type="button" class="pp-valor livre" data-campo="${c}" title="Clique para editar" aria-label="${esc(rot)}: ${esc(v || "não informado")}. Clique para editar"><span>${mostra}</span>${ICON.lapis}</button>` : mostra;
+    if (c === "ativo" && admin && !eu && !morto() && travaDe(u)) dd += `<button type="button" class="sec pp-destrava" data-destrava title="Apaga as senhas erradas: a pessoa entra na hora com a senha de sempre">${IC_U.desbloq} Liberar login</button>`;
     return `<div class="pp-linha" id="ppL-${c}"><dt>${rot}</dt><dd>${dd}</dd></div>`;
   };
   const caixaSobre = () => {
     const atual = u.substituidoPor && admin ? ` <a href="#configuracoes/usuario/perfil/${esc(encodeURIComponent(u.substituidoPor))}">Abrir o perfil atual</a>.` : "";
     const txt = u.substituido ? "Este acesso foi trocado por um e-mail novo e ficou só para consulta." + atual
       : morto() ? "Usuário apagado: os dados ficam só para consulta."
-      : eu ? `Clique no seu nome ou no seu e-mail para editar e depois em “Salvar alterações”. Unidade, perfil, status e termos só ${admin ? "outro administrador" : "o administrador"} muda.`
-      : "Clique num dado para editar e depois em “Salvar alterações”. Para trocar o e-mail, o sistema cria o acesso no e-mail novo e a pessoa cria uma senha.";
+      : eu ? `Clique no seu nome, no telefone ou no “Sobre” para editar e depois em “Salvar alterações”. O e-mail de acesso não pode ser trocado. Unidade, perfil, status e termos só ${admin ? "outro administrador" : "o administrador"} muda, em Configurações → Usuários.`
+      : "Clique no nome, no status ou nos termos para editar e depois em “Salvar alterações”. O e-mail de acesso não pode ser trocado, e o telefone e o “Sobre” só a própria pessoa preenche. Perfil e unidade mudam só em Configurações → Usuários (botão “Acessos e ações”).";
     const senha = podeSenha() ? `<button type="button" class="sec pp-senha" data-senha>${IC_U.chave} ${eu ? "Alterar senha" : "Redefinir senha"}</button>
       <small>${eu ? "Informe a senha atual e a nova." : "Envia para o e-mail da pessoa o link para criar uma senha nova (vale 1 hora)."}</small>` : "—";
     return `<h2 class="pp-h2">Sobre</h2><p class="pp-txt">${txt}</p>
@@ -2068,16 +2042,9 @@ function telaPerfilUsuario(uid, proprio = false){
   };
   const editor = c => {
     if (c === "nome") return `<input id="ppE-nome" maxlength="80" autocomplete="off" aria-label="Nome" value="${esc(u.nome)}">`;
-    if (c === "email") return `<div class="pp-email-ed"><input id="ppE-email" type="email" maxlength="120" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="email" aria-label="E-mail novo" value="${esc(u.email)}">
-      ${eu ? `<input id="ppE-senha" type="password" autocomplete="current-password" aria-label="Sua senha atual" placeholder="Sua senha atual, para confirmar">` : ""}
-      <small>${eu ? "Vamos mandar um link para o e-mail novo. O login só muda quando você clicar nele; até lá, continue entrando com o e-mail de hoje."
-        : "Cria o acesso no e-mail novo, com os mesmos dados, e desliga o antigo. A pessoa recebe no e-mail novo o link para criar uma senha."}</small></div>`;
-    if (c === "unidade"){
-      const falta = u.unidade !== "TODAS" && !UNIDADES.some(x => x[0] === u.unidade);
-      return `<select id="ppE-unidade" aria-label="Unidade"><option value="TODAS">Todas as unidades</option>${UNIDADES.map(x => `<option value="${esc(x[0])}">${esc(x[0])} – ${esc(x[1])}</option>`).join("")}${falta ? `<option value="${esc(u.unidade)}">${esc(u.unidade)} (unidade apagada)</option>` : ""}</select>`;
-    }
-    if (c === "perfil") return `<select id="ppE-perfil" aria-label="Perfil">${Object.entries(NOME_PERFIL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>`;
-    if (c === "ativo") return `<select id="ppE-ativo" aria-label="Status"><option value="1">Ativo</option><option value="0">Desativado</option></select>`;
+    if (c === "tel") return `<input id="ppE-tel" type="tel" maxlength="30" autocomplete="off" inputmode="tel" aria-label="Telefone" placeholder="Ex.: (88) 98765-4321" value="${esc(u.tel || "")}">`;
+    if (c === "sobre") return `<textarea id="ppE-sobre" maxlength="500" rows="3" aria-label="Sobre" placeholder="Ex.: o que você faz na unidade, seus horários, como falar com você">${esc(u.sobre || "")}</textarea>`;
+    if (c === "ativo") return `<select id="ppE-ativo" aria-label="Status"><option value="1">Ativo</option><option value="0">Bloqueado</option></select>`;
     const modelos = todosModelos().filter(m => !m.removido);
     return `<div class="pp-termos">${linhaChave("Todos os termos", "Inclui os termos cadastrados depois.", interruptor('id="ppE-todos"', !u.termos, "Todos os termos"))}
       <ul class="fu-termos" id="ppE-lista">${modelos.map(m => `<li><label class="chk"><input type="checkbox" value="${esc(familiaDe(m))}" ${u.termos && u.termos[familiaDe(m)] ? "checked" : ""}><span>${esc(m.nome)}${m.ativo ? "" : " <small>(inativo)</small>"}</span></label></li>`).join("") || '<li class="vazio">Nenhum termo cadastrado.</li>'}</ul></div>`;
@@ -2087,32 +2054,32 @@ function telaPerfilUsuario(uid, proprio = false){
     const l = $("#ppL-" + c, el); if (!l) return;
     abertos.add(c);
     const dd = $("dd", l); dd.innerHTML = editor(c); l.classList.add("editando");
-    if (c === "unidade") $("#ppE-unidade").value = u.unidade;
-    if (c === "perfil") $("#ppE-perfil").value = u.perfil;
     if (c === "ativo") $("#ppE-ativo").value = u.ativo === true ? "1" : "0";
     if (c === "termos"){ const t = () => { $("#ppE-lista").hidden = $("#ppE-todos").checked; }; t(); $("#ppE-todos").onchange = t; }
     $("#ppSalvar").hidden = false;
-    const f = dd.querySelector("input:not([type=checkbox]),select") || dd.querySelector("input");
-    if (f){ f.focus(); if (c === "nome" || c === "email") f.select(); }
+    const f = dd.querySelector("input:not([type=checkbox]),select,textarea") || dd.querySelector("input");
+    if (f){ f.focus(); if (c === "nome" || c === "tel") f.select(); }
   };
   const fecharEdicao = () => { abertos.clear(); pintarBox(true); };
-  /* Só o que mudou de verdade vai para o banco e para o histórico. O e-mail novo vem à parte: não é gravado direto. */
+  /* Só o que mudou de verdade vai para o banco e para o histórico. */
   const coletar = () => {
     const muda = {}, partes = [];
-    let email = "";
     if (abertos.has("nome")){
       const v = $("#ppE-nome").value.trim().slice(0, 80);
       if (!v) throw "Informe o nome.";
       if (v !== u.nome){ muda.nome = v; partes.push(`nome: ${u.nome} → ${v}`); }
     }
-    if (abertos.has("email")){
-      const v = normEmail($("#ppE-email").value);
-      if (!emailValido(v)) throw MSG_EMAIL;
-      if (v !== normEmail(u.email)){ email = v; partes.push(`e-mail: ${u.email} → ${v}`); }
+    // o telefone e o "Sobre" não vão para o histórico, só que mudaram
+    if (abertos.has("tel")){
+      const v = $("#ppE-tel").value.trim().replace(/\s+/g, " ");
+      if (v && (!TEL_OK.test(v) || (v.match(/[0-9]/g) || []).length < 8)) throw "Telefone: informe o número com o DDD, usando só números, espaço, ponto, ( ), + e -.";
+      if (v !== (u.tel || "")){ muda.tel = v || null; partes.push(v ? "telefone alterado" : "telefone apagado"); }
     }
-    if (abertos.has("unidade")){ const v = $("#ppE-unidade").value; if (v !== u.unidade){ muda.unidade = v; partes.push(`unidade: ${nomeUn(u.unidade)} → ${nomeUn(v)}`); } }
-    if (abertos.has("perfil")){ const v = $("#ppE-perfil").value; if (v !== u.perfil){ muda.perfil = v; partes.push(`perfil: ${NOME_PERFIL[u.perfil] || u.perfil} → ${NOME_PERFIL[v] || v}`); } }
-    if (abertos.has("ativo")){ const v = $("#ppE-ativo").value === "1"; if (v !== (u.ativo === true)){ muda.ativo = v; partes.push(v ? "ativado" : "desativado"); } }
+    if (abertos.has("sobre")){
+      const v = $("#ppE-sobre").value.replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 500);
+      if (v !== (u.sobre || "")){ muda.sobre = v || null; partes.push(v ? "“Sobre” alterado" : "“Sobre” apagado"); }
+    }
+    if (abertos.has("ativo")){ const v = $("#ppE-ativo").value === "1"; if (v !== (u.ativo === true)){ muda.ativo = v; partes.push(v ? "desbloqueado" : "bloqueado"); } }
     if (abertos.has("termos")){
       let t = null;
       if (!$("#ppE-todos").checked){
@@ -2122,79 +2089,30 @@ function telaPerfilUsuario(uid, proprio = false){
       }
       if (chavesTermos(t) !== chavesTermos(u.termos || null)){ muda.termos = t; partes.push("termos: " + (t ? Object.keys(t).join(", ") : "todos")); }
     }
-    return {muda, partes, email};
+    return {muda, partes};
   };
   const salvar = async () => {
     const err = m => { const e = $("#ppErr", el); if (e) e.textContent = m; };
     let r; try { r = coletar(); } catch(m){ return err(String(m)); }
     err("");
-    const {muda, partes, email} = r;
+    const {muda, partes} = r;
     if (!partes.length){ fecharEdicao(); return toast("Nada foi alterado"); }
-    if (email && eu) return trocarMeuEmail(email, muda, partes, err);
     const detalhe = `${u.email} · ${partes.join(" · ")}${eu ? " (pelo próprio usuário)" : ""}`;
     const gravar = async () => {
-      if (email){   // e-mail de outra pessoa: o acesso novo fica no e-mail novo e o antigo é desligado
-        let novoUid;
-        try { novoUid = await trocarEmailUsuario(u, email, muda); }
-        catch(e){ throw /^auth\//.test(e && e.code || "") ? new Error(erroAuth(e)) : e; }
-        auditar("USUARIO_SALVO", {}, detalhe + " · acesso novo criado e o antigo desligado", novoUid);
-        let enviado = true;
-        try { await enviarLinkSenha(email); } catch(e){ enviado = false; }
-        toast(enviado ? `E-mail trocado. Enviamos para ${email} o link para criar a senha.` : "E-mail trocado, mas o link da senha não foi enviado. Use “Redefinir senha” no perfil.", !enviado);
-        abertos.clear();
-        location.hash = "configuracoes/usuario/perfil/" + encodeURIComponent(novoUid);
-        return;
-      }
-      // a própria pessoa grava só o nome (as regras não deixam mudar o resto do próprio usuário)
-      if (eu) await db.ref("usuarios/" + uid + "/nome").set(muda.nome);
-      else await db.ref("usuarios/" + uid).update(muda);
-      Object.assign(u, muda); if (muda.termos === null) delete u.termos;
-      if (eu){ perfil.nome = muda.nome; desenharSidebar(abaAtual); }
+      // a própria pessoa só abre o nome, o telefone e o "Sobre" (as regras não deixam mudar o resto do próprio usuário)
+      await db.ref("usuarios/" + uid).update(muda);
+      Object.assign(u, muda); ["termos", "tel", "sobre"].forEach(k => { if (u[k] === null) delete u[k]; });
+      if (eu && muda.nome){ perfil.nome = muda.nome; desenharSidebar(abaAtual); }
       auditar("USUARIO_SALVO", {}, detalhe, uid).then(recarregarLogs);
       toast(eu ? "Seu perfil foi atualizado" : "Usuário " + u.nome + " atualizado");
       fecharEdicao(); pintarCard();
     };
-    // trocar o e-mail de outra pessoa, dar ou tirar o perfil Administrador e desativar pedem confirmação
-    const mudaAdmin = !!muda.perfil && (muda.perfil === "ADMIN" || u.perfil === "ADMIN"), desativa = muda.ativo === false;
-    if (mudaAdmin || desativa || email){
-      const avisos = [];
-      if (email) avisos.push(`O sistema cria o acesso em ${email}, com os mesmos dados, e desliga o acesso de ${u.email}. A pessoa recebe no e-mail novo o link para criar uma senha (a senha antiga deixa de valer). O histórico continua no perfil dela.`);
-      if (mudaAdmin) avisos.push(muda.perfil === "ADMIN"
-        ? ((muda.unidade || u.unidade) === "TODAS" ? "Com Todas as unidades, a pessoa passa a poder tudo, inclusive cuidar de usuários, termos e configurações." : "A pessoa passa a ter todas as ações de termo da unidade dela.")
-        : `A pessoa passa a ter só o que o perfil ${NOME_PERFIL[muda.perfil]} permite em Permissões.`);
-      if (desativa) avisos.push("A pessoa perde o acesso ao painel na hora, até ser ativada de novo. O cadastro e o que ela fez continuam guardados.");
-      return confirmar({titulo: email ? "Trocar o e-mail de login" : "Salvar alterações", sub: `${u.nome} · ${u.email}`, icone: desativa ? IC_U.bloq : ICON.user, classeOk: desativa ? "perigo-f" : "",
-        botao: email ? "Trocar o e-mail" : "Salvar alterações", texto: avisos.join(" "), acao: async () => { await gravar(); return true; }});
-    }
+    // bloquear pede confirmação
+    if (muda.ativo === false) return confirmar({titulo: "Bloquear usuário", sub: `${u.nome} · ${u.email}`, icone: IC_U.bloq, classeOk: "perigo-f", botao: "Bloquear e salvar",
+      texto: "A pessoa perde o acesso ao painel na hora, até ser desbloqueada. O cadastro e o que ela fez continuam guardados.", acao: async () => { await gravar(); return true; }});
     const b = $("#ppOk", el); if (b) b.disabled = true;
     try { await comCarga("Salvando…", gravar); }
     catch(e){ err("Não foi possível salvar: " + msgErro(e)); }
-    if (b && b.isConnected) b.disabled = false;
-  };
-  /* O próprio e-mail: confirma a senha atual e o Firebase manda o link para o e-mail novo. O login muda
-     quando a pessoa clica no link; na entrada seguinte, sincronizarEmail passa o cadastro para o e-mail novo. */
-  const trocarMeuEmail = async (email, muda, partes, err) => {
-    const cs = $("#ppE-senha", el), senha = cs ? cs.value : "";
-    if (!senha){ err("Para trocar o e-mail, informe a sua senha atual."); if (cs) cs.focus(); return; }
-    const b = $("#ppOk", el); if (b) b.disabled = true;
-    try {
-      await comCarga("Enviando o link…", async () => {
-        const l = (await db.ref(chaveLogin(email)).once("value")).val();
-        if (l && l.uid && l.uid !== uid) throw {code: "auth/email-already-in-use"};
-        await usuarioFb.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(usuarioFb.email, senha));
-        if (muda.nome){ await db.ref("usuarios/" + uid + "/nome").set(muda.nome); u.nome = muda.nome; perfil.nome = muda.nome; desenharSidebar(abaAtual); }
-        await enviarTrocaEmail(usuarioFb, email);
-      });
-      emailPendente = email;
-      auditar("USUARIO_SALVO", {}, `${u.email} · ${partes.join(" · ")} (pelo próprio usuário; o login muda quando ele clicar no link enviado ao e-mail novo)`, uid).then(recarregarLogs);
-      toast(`Enviamos um link para ${email}. O e-mail de login muda quando você clicar nele.`);
-      fecharEdicao(); pintarCard();
-    } catch(e){
-      const c = e && e.code || "";
-      err(/wrong-password|invalid-credential|invalid-login/.test(c) ? "Senha atual incorreta."
-        : /email-already-in-use/.test(c) ? "Este e-mail já é usado por outra conta."
-        : "Não foi possível trocar o e-mail: " + (/^auth\//.test(c) ? erroAuth(e) : msgErro(e)));
-    }
     if (b && b.isConnected) b.disabled = false;
   };
   /* Senha: a própria pessoa troca informando a atual; o administrador manda o link para o e-mail da pessoa */
@@ -2210,11 +2128,11 @@ function telaPerfilUsuario(uid, proprio = false){
     } catch(e){ toast("Não foi possível enviar o link: " + erroAuth(e), true); }
     if (b.isConnected) b.disabled = false;
   };
-  /* Desbloquear: tira o bloqueio das senhas erradas (só o administrador geral, no perfil de outra pessoa) */
+  /* Liberar login: apaga as senhas erradas (só o administrador geral, no perfil de outra pessoa) */
   const destravar = async b => {
     if (b.disabled) return; b.disabled = true;
-    try { await comCarga("Desbloqueando…", () => desbloquearLogin(u)); toast("Login desbloqueado: " + u.nome); pintarCard(); pintarBox(); recarregarLogs(); }
-    catch(e){ toast("Não foi possível desbloquear: " + msgErro(e), true); if (b.isConnected) b.disabled = false; }
+    try { await comCarga("Liberando o login…", () => liberarLogin(u)); toast("Login liberado: " + u.nome); pintarCard(); pintarBox(); recarregarLogs(); }
+    catch(e){ toast("Não foi possível liberar o login: " + msgErro(e), true); if (b.isConnected) b.disabled = false; }
   };
 
   /* ----- Atividade ----- */
@@ -2413,7 +2331,7 @@ function telaPerfilUsuario(uid, proprio = false){
     if (desde === null){
       desde = u.criadoEm || 0;
       if (!desde && admin) db.ref("cadastros/" + uid + "/em").once("value").then(s => { desde = s.val() || 0; if (desde){ pintarCard(); pintarBox(); } }).catch(() => {});
-      // o bloqueio das senhas erradas fica no registro do login (para o status Bloqueado)
+      // a trava das senhas erradas fica no registro do login (para o status Senha travada)
       if (u.email) db.ref(chaveLogin(u.email) + "/falhas/ate").once("value").then(s => { travas[uid] = Number(s.val()) || 0; if (travaDe(u)){ pintarCard(); pintarBox(); } }).catch(() => {});
     }
     if (!$("#ppCard", el)){
@@ -2436,6 +2354,7 @@ function telaPerfilUsuario(uid, proprio = false){
 /* Permissões por perfil: o administrador tem todas; supervisora e atendente são ligadas aqui */
 const SO_ADMIN = [
   ["Gerenciar usuários e permissões", "Cadastrar, editar e apagar usuários e mudar estas permissões."],
+  ["Mudar o perfil e a unidade dos usuários", "Só em Configurações → Usuários (janela do usuário ou Editar). Ninguém muda o próprio."],
   ["Configurar Gerais", "Número do pedido e unidades."],
   ["Cadastrar e editar termos", "Termos novos, versões novas e apagar."],
   ["Ver o histórico de eventos", "Quem entrou, gerou, cancelou e alterou configurações."]
