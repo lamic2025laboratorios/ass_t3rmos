@@ -38,12 +38,15 @@ const pode = chave => !!perfil && permPerfil(perfil.perfil, chave);
 const familiaDe = m => m.familia || m.id;
 const termoLiberado = m => !perfil || !perfil.termos || perfil.termos[familiaDe(m)] === true;
 
-function auditar(evento, t = {}, detalhe = ""){
+/* alvo: o uid da pessoa que a ação alterou (cadastro, perfil, senha, status), para o histórico dela */
+function auditar(evento, t = {}, detalhe = "", alvo = ""){
   if (!usuarioFb || !perfil) return Promise.resolve();
-  return db.ref("auditoria").push({
+  const r = {
     em: TS(), evento, uid: usuarioFb.uid, nome: String(perfil.nome || usuarioFb.email).slice(0, 120),
     token: t.token || "", pedido: t.pedido || "", unidade: t.unidade || "", detalhe: String(detalhe || "").slice(0, 400)
-  }).catch(e => registrarErro("auditoria", e));
+  };
+  if (alvo) r.alvo = String(alvo).slice(0, 128);
+  return db.ref("auditoria").push(r).catch(e => registrarErro("auditoria", e));
 }
 /* A saída fica no histórico da pessoa: grava antes de desconectar (depois o banco não aceita) e espera no máximo 1,5 s */
 const registrarSaida = como => Promise.race([auditar("SAIU", {}, como), new Promise(fim => setTimeout(fim, 1500))]);
@@ -443,7 +446,8 @@ async function telaLogin(){
       liberado = liberado && f.ate > agoraServidor();
       if (f.ate && !liberado){ f = {n: 0}; await gravarFalhas(email, l, f); }   // o bloqueio de 30 minutos já passou
       if (f.n >= LOGIN_DESAFIO && !desafioOk()){ mostrarDesafio(true); throw {robo: true}; }
-      if (!l || !l.uid) throw {code: "auth/invalid-credential"};
+      // sem o registro do login (por exemplo, logo depois de trocar o e-mail pelo link), o Firebase confere a senha;
+      // as senhas erradas contam só neste navegador e, ao entrar, aoMudarLogin cria o registro do e-mail novo
       try { sessionStorage.setItem("lamic_login_novo", "1"); if (senhaForte(senha)) sessionStorage.removeItem("lamic_trocar_senha"); else sessionStorage.setItem("lamic_trocar_senha", "1"); } catch(e){}
       mostrarCarga("Entrando no sistema…", false);   // fecha quando o painel abrir (telaPainel)
       await auth.signInWithEmailAndPassword(email, senha);
@@ -507,6 +511,10 @@ const enviarConfirmacao = u => { auth.languageCode = "pt-BR"; return u.sendEmail
 /* Endereço do botão "Continuar" da página do Firebase: volta para o login deste sistema, com o e-mail */
 const linkDeVolta = (q, email) => ({url: location.origin + location.pathname.replace(/[^/]*$/, "") + "?" + q + "&e=" + encodeURIComponent(normEmail(email))});
 const MSG_CONFIRMADO = "E-mail confirmado! Entre com o seu e-mail e a senha. Se o cadastro ainda aguarda o administrador, você consegue entrar assim que ele autorizar.";
+const MSG_TROCADO = "E-mail trocado! Agora entre com o e-mail novo e a sua senha de sempre.";
+const MSG_DESFEITO = "Pronto: o seu e-mail de login voltou a ser este. Se você não pediu a troca, crie uma senha nova em “Esqueci a senha”.";
+/* Troca do próprio e-mail (no perfil): o Firebase manda o link para o e-mail novo e o login só muda depois do clique */
+const enviarTrocaEmail = (u, novo) => { auth.languageCode = "pt-BR"; return u.verifyBeforeUpdateEmail(novo, linkDeVolta("email=trocado", novo)); };
 const CHAVE_SENHA_NOVA = "lamic_senha_nova";   // e-mail que acabou de criar a senha nova: libera 1 tentativa mesmo com o bloqueio
 
 /* =====================================================
@@ -514,13 +522,14 @@ const CHAVE_SENHA_NOVA = "lamic_senha_nova";   // e-mail que acabou de criar a s
    Hoje o link do e-mail abre a página do Firebase: a pessoa cria a senha (ou confirma o e-mail) lá
    e o botão "Continuar" volta para cá com ?senha=nova&e=… ou ?email=confirmado&e=… (linkDeVolta).
    Se a URL de ação do Firebase apontar para esta página, o link chega aqui com ?mode=resetPassword
-   ou ?mode=verifyEmail e o código (oobCode), e as telas são as deste sistema.
+   ou ?mode=verifyEmail e o código (oobCode), e as telas são as deste sistema. A troca do próprio
+   e-mail vem como ?mode=verifyAndChangeEmail (ou ?email=trocado) e o "desfazer" como ?mode=recoverEmail.
    O endereço é limpo na hora, para o código não ficar no histórico. Ao terminar, volta para o login.
    ===================================================== */
 let acaoEmail = (() => {
   try {
     const q = new URLSearchParams(location.search), modo = q.get("mode"), codigo = q.get("oobCode");
-    const volta = q.get("senha") === "nova" ? "voltouSenha" : q.get("email") === "confirmado" ? "voltouEmail" : "";
+    const volta = q.get("senha") === "nova" ? "voltouSenha" : q.get("email") === "confirmado" ? "voltouEmail" : q.get("email") === "trocado" ? "voltouTroca" : "";
     if (!(modo && codigo) && !volta) return null;
     history.replaceState(null, "", location.pathname + location.hash);
     if (volta){ const e = normEmail(q.get("e")); return {modo: volta, email: emailValido(e) ? e : "", aberta: false}; }
@@ -545,6 +554,7 @@ async function telaAcaoEmail(){
     return voltarAoLogin(a.email, "Senha nova criada. Entre com ela.", true);
   }
   if (a.modo === "voltouEmail") return voltarAoLogin(a.email, MSG_CONFIRMADO, true);
+  if (a.modo === "voltouTroca") return voltarAoLogin(a.email, MSG_TROCADO, true);
   telaEntrada(CARREGANDO_AU);
   if (a.modo === "resetPassword"){
     let email = "";
@@ -557,6 +567,15 @@ async function telaAcaoEmail(){
       const info = await auth.checkActionCode(a.codigo);
       await auth.applyActionCode(a.codigo);
       return voltarAoLogin(normEmail(info && info.data && info.data.email), MSG_CONFIRMADO, true);
+    } catch(e){ return linkInvalido(e, false); }
+  }
+  // troca do e-mail pelo próprio perfil (verifyAndChangeEmail, no e-mail novo) e o "desfazer" que o Firebase manda ao e-mail antigo (recoverEmail)
+  if (a.modo === "verifyAndChangeEmail" || a.modo === "recoverEmail"){
+    try {
+      const info = await auth.checkActionCode(a.codigo);
+      await auth.applyActionCode(a.codigo);
+      const em = normEmail(info && info.data && info.data.email);
+      return voltarAoLogin(em, a.modo === "recoverEmail" ? MSG_DESFEITO : MSG_TROCADO, true);
     } catch(e){ return linkInvalido(e, false); }
   }
   linkInvalido(null, false);
@@ -779,6 +798,21 @@ async function pedirConfirmacao(u){
   okLogin = false; emailLogin = u.email || emailLogin;
   await auth.signOut();
 }
+/* Trocou o próprio e-mail pelo link: o cadastro e o registro do login passam para o e-mail novo.
+   As regras só deixam gravar o e-mail da conta que entrou (e apagar o registro do e-mail antigo dela). */
+async function sincronizarEmail(u, p){
+  const novo = normEmail(u.email), antigo = normEmail(p.email);
+  try {
+    const up = {["usuarios/" + u.uid + "/email"]: novo};
+    const ln = (await db.ref(chaveLogin(novo)).once("value")).val();
+    if (!ln || ln.uid === u.uid) up[chaveLogin(novo)] = {email: novo, uid: u.uid};
+    const la = emailValido(antigo) ? (await db.ref(chaveLogin(antigo)).once("value")).val() : null;
+    if (la && la.uid === u.uid) up[chaveLogin(antigo)] = null;
+    await db.ref().update(up);
+    p.email = novo;
+    auditar("USUARIO_SALVO", {}, `e-mail de login trocado: ${antigo} → ${novo} (confirmado pelo link, pelo próprio usuário)`, u.uid);
+  } catch(e){ registrarErro("troca do e-mail", e); }
+}
 async function aoMudarLogin(u){
   if (emConfiguracao) return;
   usuarioFb = u; perfil = null; pararConfig(); pararPerfil(); pararCadastros(); abaAtual = "";
@@ -790,6 +824,7 @@ async function aoMudarLogin(u){
       if (!u.emailVerified){ await pedirConfirmacao(u); return; }   // o painel só abre com o e-mail confirmado
       if (p && p.ativo === true && !p.substituido && !p.apagado) perfil = p;
       else { msgLogin = p ? "Seu usuário não tem acesso liberado ao painel. Fale com o administrador." : await situacaoDoCadastro(u.uid); okLogin = false; await auth.signOut(); return; }
+      if (normEmail(u.email) !== normEmail(p.email)) await sincronizarEmail(u, p);   // trocou o e-mail pelo link do perfil
       let novo = false; try { novo = sessionStorage.getItem("lamic_login_novo") === "1"; sessionStorage.removeItem("lamic_login_novo"); } catch(e){}
       if (novo){ auditar("LOGIN", {}, `Ciente dos Termos de uso, da Política de privacidade e do uso de cookies (versão ${LGPD_VERSAO})`); db.ref(chaveLogin(u.email) + "/falhas").set({n: 0}).catch(() => {}); }   // zera as tentativas erradas
       await ouvirConfig();
@@ -1560,6 +1595,34 @@ function termosDoUsuario(u){
 }
 const buscaUsuario = (u, q) => !q || String(u.nome).toLowerCase().includes(q) || String(u.email || "").includes(q);
 
+/* Status do usuário: Ativo (verde), Bloqueado (amarelo: 5 senhas erradas seguidas, por 30 minutos,
+   em logins/{e-mail}/falhas/ate) e Desativado (vermelho: desligado pelo administrador, ativo = false).
+   Apagado e trocado por um e-mail novo ficam como Apagado. */
+let travas = {}, travasEm = {};   // uid: até quando o login está bloqueado; uid: quando foi lido
+const travaDe = u => { const t = Number(travas[u.uid]) || 0; return t > agoraServidor() ? t : 0; };
+const situacaoUsuario = u => u.apagado || u.substituido ? "Apagado" : u.ativo !== true ? "Desativado" : travaDe(u) ? "Bloqueado" : "Ativo";
+const CLASSE_SITUACAO = {Ativo: "ok", Bloqueado: "bloq", Desativado: "desat", Apagado: "apag"};
+const DICA_SITUACAO = {Ativo: "Entra no sistema", Desativado: "Desligado pelo administrador: não entra no sistema", Apagado: "Não entra no sistema"};
+const pilulaSituacao = u => {
+  const s = situacaoUsuario(u), dica = s === "Bloqueado" ? `Senhas erradas: o login fica bloqueado até ${fmtHora(travaDe(u))}` : DICA_SITUACAO[s];
+  return `<span class="su ${CLASSE_SITUACAO[s]}" title="${esc(dica)}">${esc(s)}</span>`;
+};
+/* Lê o bloqueio por senhas erradas de cada usuário (cada um no máximo a cada 30 s) e chama depois() quando chega */
+function lerTravas(lista, depois){
+  const agora = Date.now(), l = lista.filter(u => u.email && !(agora - (travasEm[u.uid] || 0) < 30000));
+  if (!l.length) return;
+  l.forEach(u => { travasEm[u.uid] = agora; });
+  Promise.all(l.map(u => db.ref(chaveLogin(u.email) + "/falhas/ate").once("value")
+    .then(s => { travas[u.uid] = Number(s.val()) || 0; }).catch(() => {})))
+    .then(() => { if (depois) depois(); });
+}
+/* O administrador tira o bloqueio das senhas erradas na hora (a pessoa entra com a senha de sempre) */
+async function desbloquearLogin(u){
+  await db.ref(chaveLogin(u.email) + "/falhas").remove();
+  travas[u.uid] = 0;
+  auditar("USUARIO_SALVO", {}, `${u.email} · login desbloqueado (senhas erradas)`, u.uid);
+}
+
 /* Cartões no desenho do Gestão TI: iniciais, nome, e-mail, perfil, unidade e a seta. A aba Grupos
    mostra os cartões em grupos por perfil; clicar abre a janela do usuário (abrirUsuario). */
 const svgU = d => svgI(d).replace("<svg ", '<svg aria-hidden="true" ');
@@ -1580,7 +1643,7 @@ const soData = t => t ? new Date(t).toLocaleDateString("pt-BR", {timeZone: TZ}) 
 const GRUPOS_PERFIL = [["ADMIN", "Administradores"], ["SUPERVISORA", "Supervisoras"], ["ATENDENTE", "Colaboradores"]];
 const nPessoas = n => n === 0 ? "Nenhum colaborador" : n === 1 ? "1 colaborador" : n + " colaboradores";
 const chipsUsuario = (u, termos = false) => { const p = esc(String(u.perfil).toLowerCase());
-  return `<span class="uc-chips"><span class="uc-nivel ${p}">${esc(NOME_PERFIL[u.perfil] || u.perfil)}</span><span class="uc-chip">${IC_U.predio}${esc(nomeUn(u.unidade))}</span>${termos ? `<span class="uc-chip">${esc(termosDoUsuario(u))}</span>` : ""}${u.ativo ? "" : '<span class="uc-chip bloq">Bloqueado</span>'}</span>`; };
+  return `<span class="uc-chips"><span class="uc-nivel ${p}">${esc(NOME_PERFIL[u.perfil] || u.perfil)}</span><span class="uc-chip">${IC_U.predio}${esc(nomeUn(u.unidade))}</span>${termos ? `<span class="uc-chip">${esc(termosDoUsuario(u))}</span>` : ""}${pilulaSituacao(u)}</span>`; };   // o status vem depois dos termos
 function cartaoUsuario(u){
   const eu = u.uid === usuarioFb.uid, p = esc(String(u.perfil).toLowerCase());
   return `<button type="button" class="uc livre ${p}${u.ativo ? "" : " fora"}" data-uid="${esc(u.uid)}" aria-label="${esc(u.nome)}: ver acessos e ações">
@@ -1600,26 +1663,29 @@ function gruposUsuarios(l, mostrarVazios){
 function cfgUsuarios(){
   $("#cfgCorpo").innerHTML = `<div class="filtros"><input id="uBusca" placeholder="Buscar por nome ou e-mail" aria-label="Buscar usuário">
       <select id="uFiltro" aria-label="Perfil"><option value="">Todos os perfis</option>${Object.entries(NOME_PERFIL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+      <select id="uStatus" aria-label="Status"><option value="">Todos os status</option><option value="Ativo">Ativos</option><option value="Bloqueado">Bloqueados</option><option value="Desativado">Desativados</option></select>
       <small id="uConta"></small></div>
     <div id="uGrupos" class="ugs"><p class="vazio">Carregando…</p></div>
-    <p class="hint">Clique num usuário para ver os acessos, mudar o perfil ou a unidade, enviar o link de senha nova, bloquear ou apagar. Para cadastrar um usuário, use <a href="#configuracoes/usuario/gerenciar">Gerenciar</a>.</p>`;
+    <p class="hint">Clique num usuário para ver os acessos, mudar o perfil ou a unidade, enviar o link de senha nova, desativar ou apagar. Status: <b>Ativo</b> entra no sistema; <b>Bloqueado</b> errou a senha 5 vezes e espera 30 minutos (ou cria uma senha nova); <b>Desativado</b> foi desligado pelo administrador. Para cadastrar um usuário, use <a href="#configuracoes/usuario/gerenciar">Gerenciar</a>.</p>`;
   const el = $("#uGrupos");
   const desenhar = erro => {
     if (!el.isConnected) return;
     if (erro) return el.innerHTML = `<p class="vazio erro">${esc(erro)}</p>`;
-    const q = $("#uBusca").value.trim().toLowerCase(), f = $("#uFiltro").value, l = listaUsuarios.filter(u => buscaUsuario(u, q) && (!f || u.perfil === f));
+    const q = $("#uBusca").value.trim().toLowerCase(), f = $("#uFiltro").value, st = $("#uStatus").value;
+    const l = listaUsuarios.filter(u => buscaUsuario(u, q) && (!f || u.perfil === f) && (!st || situacaoUsuario(u) === st));
     $("#uConta").textContent = `${l.length} de ${listaUsuarios.length} usuário${listaUsuarios.length === 1 ? "" : "s"}`;
-    el.innerHTML = gruposUsuarios(l, !q && !f) || '<p class="vazio">Nenhum usuário nesta busca.</p>';
+    el.innerHTML = gruposUsuarios(l, !q && !f && !st) || '<p class="vazio">Nenhum usuário nesta busca.</p>';
+    lerTravas(listaUsuarios, () => desenhar(""));   // o bloqueio por senhas erradas chega depois e redesenha
   };
   ouvirUsuarios(desenhar);
-  $("#uBusca").oninput = $("#uFiltro").onchange = () => desenhar("");
+  $("#uBusca").oninput = $("#uFiltro").onchange = $("#uStatus").onchange = () => desenhar("");
   el.onclick = e => { const c = e.target.closest(".uc[data-uid]"); if (c) abrirUsuario(c.dataset.uid); };
 }
 /* O que o usuário pode fazer: painel, unidade e as permissões do perfil (as mesmas de Permissões) */
 function acessosUsuario(u){
   const todas = u.unidade === "TODAS", sim = u.ativo === true;
   const areas = `<div class="ua">
-      <div class="ua-i ${sim ? "sim" : "nao"}"><b>${sim ? "✓" : "✕"} Painel</b><span>${sim ? "Entra no sistema" : "Bloqueado: não entra no sistema"}</span></div>
+      <div class="ua-i ${sim ? "sim" : "nao"}"><b>${sim ? "✓" : "✕"} Painel</b><span>${sim ? "Entra no sistema" : "Desativado: não entra no sistema"}</span></div>
       <div class="ua-i ${sim ? "sim" : "nao"}"><b>${sim ? "✓" : "✕"} ${todas ? "Todas as unidades" : "Unidade"}</b><span>${esc(todas ? "Links de todas as unidades" : "Links da unidade " + nomeUn(u.unidade))}</span></div></div>`;
   if (u.perfil === "ADMIN") return areas + `<p class="ua-nota">${todas ? "Administrador de Todas as unidades tem acesso a tudo: atendimento, relatórios, usuários, termos e configurações."
     : "Administrador de uma unidade tem todas as ações de termo, só da unidade dele. Usuários, termos e configurações ficam com o administrador de Todas as unidades."}</p>`;
@@ -1627,7 +1693,7 @@ function acessosUsuario(u){
   const pill = s => `<span class="ua-p ${s ? "sim" : "nao"}" title="${s ? "Pode" : "Não pode"}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${s ? "M3.5 8.5l3 3 6-7" : "M4.5 4.5l7 7M11.5 4.5l-7 7"}"/></svg><span class="au-oculto">${s ? "Pode" : "Não pode"}</span></span>`;
   return areas + `<div class="ua-gs">${PERMISSOES.map(g => `<div class="ua-g"><b>${esc(g.grupo)}</b><ul>${g.itens.map(([k, rot]) => `<li><span>${esc(rot)}</span>${pill(permPerfil(u.perfil, k))}</li>`).join("")}</ul></div>`).join("")}
       <div class="ua-g"><b>Termos que pode gerar</b><p>${esc(termosDoUsuario(u))}</p></div></div>
-    <p class="ua-nota">As permissões vêm do perfil ${esc(NOME_PERFIL[u.perfil] || u.perfil)} e valem para todos com esse perfil: mude em <a href="#configuracoes/usuario/permissoes">Permissões</a>. Os termos são escolhidos por pessoa, em “Editar nome e termos”.</p>`;
+    <p class="ua-nota">As permissões vêm do perfil ${esc(NOME_PERFIL[u.perfil] || u.perfil)} e valem para todos com esse perfil: mude em <a href="#configuracoes/usuario/permissoes">Permissões</a>. Os termos são escolhidos por pessoa, em “Editar acesso e termos”.</p>`;
 }
 /* Janela do usuário (como no Gestão TI): perfil, unidade, cadastro, acessos e as ações.
    Perfil e unidade salvam ao escolher. Ninguém muda o próprio usuário (as regras também não deixam):
@@ -1640,7 +1706,9 @@ function abrirUsuario(uid){
   if (!desde) db.ref("cadastros/" + uid + "/em").once("value").then(s => { desde = s.val() || 0; const d = $("#udDesde", j.corpo); if (d) d.textContent = soData(desde); }).catch(() => {});
   const aviso = t => { const s = $("#udOk", j.corpo); if (!s) return; s.textContent = t; clearTimeout(s._t); s._t = setTimeout(() => { s.textContent = ""; }, 4000); };
   const gravar = muda => db.ref("usuarios/" + uid).update(muda);
-  const depois = (muda, ok, detalhe) => { Object.assign(u, muda); auditar("USUARIO_SALVO", {}, `${u.email} · ${detalhe}`); pintar(); aviso("✓ " + ok); toast(ok + ": " + u.nome); };
+  const depois = (muda, ok, detalhe) => { Object.assign(u, muda); auditar("USUARIO_SALVO", {}, `${u.email} · ${detalhe}`, uid); pintar(); aviso("✓ " + ok); toast(ok + ": " + u.nome); };
+  // o bloqueio por senhas erradas fica no registro do login: lê na hora para o status certo
+  db.ref(chaveLogin(u.email) + "/falhas/ate").once("value").then(s => { travas[uid] = Number(s.val()) || 0; pintar(); }).catch(() => {});
   const salvar = async (muda, ok, detalhe) => {
     try { await comCarga("Salvando…", () => gravar(muda)); depois(muda, ok, detalhe); }
     catch(e){ toast("Não foi possível salvar: " + msgErro(e), true); pintar(); }
@@ -1648,7 +1716,8 @@ function abrirUsuario(uid){
   function pintar(){
     if (!j.d.isConnected) return;
     const p = esc(String(u.perfil).toLowerCase()), faltaUn = u.unidade !== "TODAS" && !UNIDADES.some(x => x[0] === u.unidade);
-    j.subtitulo(`${u.email} · ${NOME_PERFIL[u.perfil] || u.perfil}${u.ativo ? "" : " · Bloqueado"}`);
+    j.subtitulo(`${u.email} · ${NOME_PERFIL[u.perfil] || u.perfil} · ${situacaoUsuario(u)}`);
+    const travado = !!travaDe(u);
     const perf = eu ? `<span class="uc-nivel ${p}">${esc(NOME_PERFIL[u.perfil] || u.perfil)}</span>`
       : `<select id="udPerf" aria-label="Perfil de ${esc(u.nome)}">${Object.entries(NOME_PERFIL).map(([k, v]) => `<option value="${k}"${k === u.perfil ? " selected" : ""}>${v}</option>`).join("")}</select>`;
     const un = eu ? `<b>${esc(nomeUn(u.unidade))}</b>`
@@ -1656,12 +1725,14 @@ function abrirUsuario(uid){
     j.corpo.innerHTML = `<div class="ud">
         <div class="ud-c"><span>Perfil</span>${perf}</div>
         <div class="ud-c"><span>Unidade</span>${un}</div>
+        <div class="ud-c"><span>Status</span><b id="udStatus">${pilulaSituacao(u)}</b></div>
         <div class="ud-c"><span>Cadastro</span><b id="udDesde">${esc(soData(desde))}</b></div>
         <div class="ud-c"><span>Atividade</span><a class="ud-link" id="udPerfil" href="#configuracoes/usuario/perfil/${encodeURIComponent(u.uid)}">Ver perfil e atividade</a></div></div>
-      <section class="ud-sec"><div class="ud-sec-cab"><h3>Acessos</h3>${eu ? "" : `<button type="button" class="sec" id="udEditar">${ICON.lapis} Editar nome e termos</button>`}</div>${acessosUsuario(u)}</section>
+      <section class="ud-sec"><div class="ud-sec-cab"><h3>Acessos</h3>${eu ? "" : `<button type="button" class="sec" id="udEditar">${ICON.lapis} Editar acesso e termos</button>`}</div>${acessosUsuario(u)}</section>
       <div class="ud-pe"><span class="ud-ok" id="udOk" role="status"></span><div class="ud-bts">
         <button type="button" class="sec" id="uSenha" title="${eu ? "Troque a sua senha informando a senha atual" : "Manda para o e-mail da pessoa o link para criar uma senha nova (vale 1 hora)"}">${IC_U.chave} ${eu ? "Alterar senha" : "Redefinir senha"}</button>
-        ${eu ? "" : `<button type="button" class="sec${u.ativo ? " bloq" : ""}" id="udBloq">${u.ativo ? IC_U.bloq + " Bloquear" : IC_U.desbloq + " Desbloquear"}</button>
+        ${eu ? "" : `${travado ? `<button type="button" class="sec" id="udDestrava" title="Tira o bloqueio das senhas erradas: a pessoa entra com a senha de sempre">${IC_U.desbloq} Desbloquear</button>` : ""}
+          <button type="button" class="sec${u.ativo ? " bloq" : ""}" id="udBloq">${u.ativo ? IC_U.bloq + " Desativar" : IC_U.desbloq + " Ativar"}</button>
           <button type="button" class="sec perigo" id="udApagar">${ICON.lixo} Apagar</button>`}</div></div>`;
     $("#uSenha", j.corpo).onclick = async () => {
       if (eu){ j.fechar(); return abrirTrocaSenha(); }
@@ -1669,7 +1740,7 @@ function abrirUsuario(uid){
       b.disabled = true;
       try {
         await comCarga("Enviando o link…", () => enviarLinkSenha(u.email));
-        auditar("USUARIO_SALVO", {}, "link de senha nova enviado: " + u.email);
+        auditar("USUARIO_SALVO", {}, "link de senha nova enviado: " + u.email, uid);
         aviso("✓ link enviado"); toast("Link de senha nova enviado para " + u.email);
       } catch(e){ toast("Não foi possível enviar o link: " + erroAuth(e), true); }
       if (b.isConnected) b.disabled = false;
@@ -1690,10 +1761,16 @@ function abrirUsuario(uid){
         acao: async () => { await gravar({perfil: novo}); depois({perfil: novo}, "Perfil salvo", detalhe); return true; }});
     };
     $("#udBloq", j.corpo).onclick = () => {
-      if (!u.ativo) return salvar({ativo: true}, "Usuário desbloqueado", "desbloqueado");
-      confirmar({titulo: "Bloquear usuário", sub: `${u.nome} · ${u.email}`, icone: IC_U.bloq, botao: "Bloquear",
-        texto: "A pessoa perde o acesso ao painel na hora, até ser desbloqueada. O cadastro e o que ela fez continuam guardados.",
-        acao: async () => { await gravar({ativo: false}); depois({ativo: false}, "Usuário bloqueado", "bloqueado"); return true; }});
+      if (!u.ativo) return salvar({ativo: true}, "Usuário ativado", "ativado");
+      confirmar({titulo: "Desativar usuário", sub: `${u.nome} · ${u.email}`, icone: IC_U.bloq, botao: "Desativar",
+        texto: "A pessoa perde o acesso ao painel na hora, até ser ativada de novo. O cadastro e o que ela fez continuam guardados.",
+        acao: async () => { await gravar({ativo: false}); depois({ativo: false}, "Usuário desativado", "desativado"); return true; }});
+    };
+    const bd = $("#udDestrava", j.corpo);
+    if (bd) bd.onclick = async () => {
+      if (bd.disabled) return; bd.disabled = true;
+      try { await comCarga("Desbloqueando…", () => desbloquearLogin(u)); pintar(); aviso("✓ login desbloqueado"); toast("Login desbloqueado: " + u.nome); }
+      catch(e){ toast("Não foi possível desbloquear: " + msgErro(e), true); if (bd.isConnected) bd.disabled = false; }
     };
   }
   pintar();
@@ -1716,9 +1793,9 @@ function recusarPedido(c){
     acao: async () => {
       const chave = chaveLogin(c.email), l = (await db.ref(chave).once("value")).val();
       const up = {["cadastros/" + c.uid + "/situacao"]: "RECUSADO", ["cadastros/" + c.uid + "/decisao"]: {em: TS(), por: perfil.nome, uid: usuarioFb.uid}};
-      if (l && l.uid === c.uid) up[chave] = null;   // sem o registro do login, a conta não entra
+      if (l && l.uid === c.uid) up[chave] = null;   // com o cadastro recusado, a conta não entra no painel (o login avisa)
       await db.ref().update(up);
-      auditar("USUARIO_SALVO", {}, `cadastro recusado: ${c.email} · ${c.nome}`); toast("Cadastro de " + c.nome + " recusado"); return true;
+      auditar("USUARIO_SALVO", {}, `cadastro recusado: ${c.email} · ${c.nome}`, c.uid); toast("Cadastro de " + c.nome + " recusado"); return true;
     }});
 }
 
@@ -1727,7 +1804,7 @@ function cfgGerenciar(){
       <p class="hint">Pessoas que se cadastraram na tela de login. Autorize para liberar o acesso, escolhendo a unidade, o perfil e os termos, ou recuse.</p>
       <ul class="linhas" id="cadLista"></ul></section>
     <section class="card"><div class="lh"><h2>Gerenciar usuários</h2><button type="button" id="uNovo">${ICON.mais} Novo usuário</button></div>
-    <p class="hint">Crie, edite ou apague usuários. Em editar você escolhe a unidade, o perfil e quais termos a pessoa pode gerar. Clique no nome para ver os acessos e as ações.</p>
+    <p class="hint">Crie, edite ou apague usuários. Em editar você escolhe a unidade, o perfil, se o usuário fica ativo e quais termos a pessoa pode gerar. Nome e e-mail mudam no perfil da pessoa. Clique no nome para ver os acessos e as ações.</p>
     <div class="filtros"><input id="uBusca" placeholder="Buscar por nome ou e-mail" aria-label="Buscar usuário"></div>
     <div id="uTabela"><p class="vazio">Carregando…</p></div></section>`;
   const el = $("#uTabela");
@@ -1743,6 +1820,7 @@ function cfgGerenciar(){
         <button type="button" class="linha-txt ul-abre livre" data-act="ver" aria-label="${esc(u.nome)}: ver acessos e ações"><b>${esc(u.nome)}${eu ? " <small>(você)</small>" : ""}</b><small class="u-email">${esc(u.email)}</small>${chipsUsuario(u, true)}</button>
         <div class="linha-acoes"><button type="button" class="ic" data-act="editar" aria-label="Editar ${esc(u.nome)}"${trava || ' title="Editar usuário"'}>${ICON.lapis}</button>
           <button type="button" class="ic perigo" data-act="apagar" aria-label="Apagar ${esc(u.nome)}"${trava || ' title="Apagar usuário"'}>${ICON.lixo}</button></div></li>`; }).join("")}</ul>`;
+    lerTravas(listaUsuarios, () => desenhar(""));   // o status Bloqueado (senhas erradas) chega depois e redesenha
   };
   ouvirUsuarios(desenhar);
   $("#uBusca").oninput = () => desenhar("");
@@ -1779,12 +1857,14 @@ function formUsuario(u, pedido = null){
   const un = pedido ? pedido.unidade : novo ? "TODAS" : u.unidade, faltaUn = un !== "TODAS" && !UNIDADES.some(x => x[0] === un);
   const optsUn = `<option value="TODAS">Todas as unidades</option>` + UNIDADES.map(x => `<option value="${esc(x[0])}">${esc(x[0])} – ${esc(x[1])}</option>`).join("") + (faltaUn ? `<option value="${esc(un)}">${esc(un)} (unidade apagada)</option>` : "");
   const modelos = todosModelos().filter(m => !m.removido);
-  j.corpo.innerHTML = `<div class="jan-form">${secaoJanela(ICON.user, "Dados de acesso", `
-      <label>Nome <input id="fuNome" maxlength="80" autocomplete="off" placeholder="Ex.: Maria – Recepção Salesianos"></label>
+  // Editar: só unidade, perfil, ativo e termos; nome e e-mail mudam no perfil da pessoa
+  const dados = u && !pedido ? `<p class="hint fu-perfil">Nome e e-mail mudam no perfil da pessoa: <a href="#configuracoes/usuario/perfil/${esc(encodeURIComponent(u.uid))}" id="fuPerfil">abrir o perfil de ${esc(u.nome)}</a>.</p>`
+    : `<label>Nome <input id="fuNome" maxlength="80" autocomplete="off" placeholder="Ex.: Maria – Recepção Salesianos"></label>
       <label>E-mail <input id="fuEmail" type="email" maxlength="120" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="email" placeholder="Ex.: maria.souza@gmail.com" ${novo ? "" : "disabled"}></label>
       <small class="hint campo-dica">${pedido ? "Informado pela pessoa no cadastro. Ela entra com ele e com a senha que criou, depois de confirmar o e-mail pelo link que recebeu."
-        : novo ? "A pessoa recebe neste e-mail o link para criar a própria senha. Depois é só entrar com o e-mail e essa senha."
-        : "O e-mail de login não muda. Para trocar, apague o usuário e cadastre de novo com o e-mail novo."}</small>
+        : "A pessoa recebe neste e-mail o link para criar a própria senha. Depois é só entrar com o e-mail e essa senha."}</small>`;
+  j.corpo.innerHTML = `<div class="jan-form">${secaoJanela(ICON.user, u && !pedido ? "Acesso" : "Dados de acesso", `
+      ${dados}
       <div class="grid2"><label>Unidade <select id="fuUn">${optsUn}</select></label>
         <label>Perfil <select id="fuPerf">${Object.entries(NOME_PERFIL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label></div>
       <p class="hint" id="fuPerfDica"></p>
@@ -1794,17 +1874,18 @@ function formUsuario(u, pedido = null){
       <ul class="fu-termos" id="fuTermos">${modelos.map(m => `<li><label class="chk"><input type="checkbox" value="${esc(familiaDe(m))}" ${u && u.termos && u.termos[familiaDe(m)] ? "checked" : ""}><span>${esc(m.nome)}${m.ativo ? "" : " <small>(inativo)</small>"}</span></label></li>`).join("") || '<li class="vazio">Nenhum termo cadastrado.</li>'}</ul>`)}
     <div class="err" id="fuErr" role="alert"></div>
     <div class="jan-acoes"><button type="button" class="sec" data-volta>Cancelar</button><button type="button" id="fuOk">${pedido ? ICON.ok + " Autorizar acesso" : novo ? "Cadastrar usuário" : "Salvar alterações"}</button></div></div>`;
-  const quem = pedido || u;
-  $("#fuNome").value = quem ? quem.nome : ""; $("#fuEmail").value = quem ? quem.email : "";
+  const quem = pedido || u, editar = !!u && !pedido;
+  if (!editar){ $("#fuNome").value = quem ? quem.nome : ""; $("#fuEmail").value = quem ? quem.email : ""; }
+  else $("#fuPerfil").onclick = () => j.fechar();   // o link abre o perfil, onde mudam nome e e-mail
   $("#fuUn").value = un; $("#fuPerf").value = u ? u.perfil : "ATENDENTE";
   const dica = () => { $("#fuPerfDica").textContent = dicaPerfil($("#fuPerf").value); }, todos = () => { $("#fuTermos").hidden = $("#fuTodos").checked; };
   dica(); todos();
   $("#fuPerf").onchange = dica; $("#fuTodos").onchange = todos;
   $("[data-volta]", j.corpo).onclick = j.fechar;
-  $("#fuNome").focus();
+  (editar ? $("#fuUn") : $("#fuNome")).focus();
   $("#fuOk").onclick = async () => {
     const err = m => { $("#fuErr").textContent = m; }, b = $("#fuOk"), rotulo = b.innerHTML;
-    const nome = $("#fuNome").value.trim().slice(0, 80), unidade = $("#fuUn").value, perf = $("#fuPerf").value, ativo = pedido ? true : $("#fuAtivo").checked;
+    const nome = editar ? u.nome : $("#fuNome").value.trim().slice(0, 80), unidade = $("#fuUn").value, perf = $("#fuPerf").value, ativo = pedido ? true : $("#fuAtivo").checked;
     if (!nome) return err("Informe o nome.");
     let termos = null;
     if (!$("#fuTodos").checked){
@@ -1812,7 +1893,7 @@ function formUsuario(u, pedido = null){
       if (!l.length) return err("Escolha pelo menos um termo ou ligue “Todos os termos”.");
       termos = Object.fromEntries(l.map(k => [k, true]));
     }
-    const resumo = `${unidade} · ${perf} · ${ativo ? "ativo" : "inativo"} · termos: ${termos ? Object.keys(termos).join(", ") : "todos"}`;
+    const resumo = `${unidade} · ${perf} · ${ativo ? "ativo" : "desativado"} · termos: ${termos ? Object.keys(termos).join(", ") : "todos"}`;
     if (pedido){   // a conta já existe: cria o registro do usuário e fecha o pedido, numa gravação só
       err(""); b.disabled = true; b.textContent = "Autorizando…"; mostrarCarga("Autorizando o acesso…");
       try {
@@ -1822,7 +1903,7 @@ function formUsuario(u, pedido = null){
         const up = {["usuarios/" + pedido.uid]: reg, ["cadastros/" + pedido.uid + "/situacao"]: "APROVADO", ["cadastros/" + pedido.uid + "/decisao"]: {em: TS(), por: perfil.nome, uid: usuarioFb.uid}};
         if (!l) up[chave] = {email: pedido.email, uid: pedido.uid};
         await db.ref().update(up);
-        auditar("USUARIO_SALVO", {}, `cadastro autorizado: ${pedido.email} · ${resumo}`);
+        auditar("USUARIO_SALVO", {}, `cadastro autorizado: ${pedido.email} · ${resumo}`, pedido.uid);
         toast("Acesso de " + pedido.nome + " liberado"); j.fechar();
       } catch(e){ err("Não foi possível autorizar: " + msgErro(e)); b.disabled = false; b.innerHTML = rotulo; }
       finally { fimCarga(); }
@@ -1844,7 +1925,7 @@ function formUsuario(u, pedido = null){
         }
         const reg = {nome, email, unidade, perfil: perf, ativo, criadoEm: TS()}; if (termos) reg.termos = termos;
         await db.ref().update({["usuarios/" + uid]: reg, [chaveLogin(email)]: {email, uid}});
-        auditar("USUARIO_SALVO", {}, `${reativado ? "cadastrado de novo" : "novo"}: ${email} · ${resumo}`);
+        auditar("USUARIO_SALVO", {}, `${reativado ? "cadastrado de novo" : "novo"}: ${email} · ${resumo}`, uid);
         let enviado = true;
         try { await enviarLinkSenha(email); } catch(e){ enviado = false; }
         toast(enviado ? `Usuário cadastrado. Enviamos para ${email} o link para criar a senha.` : "Usuário cadastrado, mas o e-mail não foi enviado. Abra o usuário na lista e use “Redefinir senha”.", !enviado);
@@ -1859,9 +1940,9 @@ function formUsuario(u, pedido = null){
     }
     err(""); b.disabled = true; b.textContent = "Salvando…"; mostrarCarga("Salvando o usuário…");
     try {
-      await db.ref("usuarios/" + u.uid).update({nome, unidade, perfil: perf, ativo, termos});
-      auditar("USUARIO_SALVO", {}, `${u.email} · ${resumo}`);
-      toast("Usuário " + nome + " atualizado"); j.fechar();
+      await db.ref("usuarios/" + u.uid).update({unidade, perfil: perf, ativo, termos});   // o nome fica como está (muda no perfil)
+      auditar("USUARIO_SALVO", {}, `${u.email} · ${resumo}`, u.uid);
+      toast("Usuário " + u.nome + " atualizado"); j.fechar();
     } catch(e){ err("Não foi possível salvar: " + msgErro(e)); b.disabled = false; b.textContent = rotulo; }
     finally { fimCarga(); }
   };
@@ -1873,10 +1954,38 @@ function apagarUsuario(u, depois){
     texto: "A pessoa perde o acesso ao painel na hora e sai da lista. O que ela fez continua no histórico. Para dar o acesso de novo, cadastre o mesmo e-mail em Novo usuário.",
     acao: async () => {
       await db.ref().update({["usuarios/" + u.uid + "/ativo"]: false, ["usuarios/" + u.uid + "/apagado"]: true, [chaveLogin(u.email)]: null});
-      auditar("USUARIO_SALVO", {}, "apagado: " + u.email); toast("Usuário " + u.nome + " apagado");
+      auditar("USUARIO_SALVO", {}, "apagado: " + u.email, u.uid); toast("Usuário " + u.nome + " apagado");
       if (depois) depois();   // fecha a janela do usuário, se ela estava aberta
       return true;
     }});
+}
+/* O administrador troca o e-mail de outra pessoa: o navegador não muda o login de outra conta no
+   Firebase, então o sistema cria o acesso no e-mail novo (com o mesmo nome, unidade, perfil, status
+   e termos, e com as mudanças em "muda"), desliga o antigo (substituido) e liga os dois: o novo guarda
+   os anteriores (o histórico continua no perfil) e o antigo aponta para o novo. Devolve o uid novo. */
+async function trocarEmailUsuario(u, email, muda = {}){
+  if (listaUsuarios.some(x => x.uid !== u.uid && normEmail(x.email) === email)) throw new Error("Já existe um usuário com este e-mail.");
+  if (pedidosCadastro.some(x => normEmail(x.email) === email)) throw new Error("Alguém já pediu cadastro com este e-mail. Autorize ou recuse o pedido em Gerenciar.");
+  const l = (await db.ref(chaveLogin(email)).once("value")).val();
+  if (l && l.uid && l.uid !== u.uid && listaUsuarios.some(x => x.uid === l.uid)) throw new Error("Já existe um usuário com este e-mail.");
+  const base = Object.assign({}, u, muda);
+  let uid;
+  try { uid = await criarContaAuth(email, base.nome); }
+  catch(e){
+    if (!/email-already-in-use/.test(e && e.code || "")) throw e;
+    uid = await contaAntiga(email);   // e-mail de um usuário apagado ou de um cadastro recusado: reaproveita a conta
+    if (!uid) throw new Error("Este e-mail já tem uma conta no Firebase, mas sem usuário no sistema. Peça à equipe de TI para apagar a conta em Firebase → Authentication e tente de novo.");
+    if (uid === u.uid || listaUsuarios.some(x => x.uid === uid)) throw new Error("Já existe um usuário com este e-mail.");
+  }
+  const reg = {nome: base.nome, email, unidade: base.unidade, perfil: base.perfil, ativo: base.ativo === true,
+    criadoEm: u.criadoEm || TS(), anterior: u.uid, anteriores: Object.assign({}, u.anteriores || {}, {[u.uid]: true})};
+  if (base.termos) reg.termos = base.termos;
+  const up = {["usuarios/" + uid]: reg, ["usuarios/" + u.uid + "/ativo"]: false, ["usuarios/" + u.uid + "/substituido"]: true,
+    ["usuarios/" + u.uid + "/substituidoPor"]: uid, [chaveLogin(email)]: {email, uid}};
+  const la = (await db.ref(chaveLogin(u.email)).once("value")).val();
+  if (la && la.uid === u.uid) up[chaveLogin(u.email)] = null;   // o e-mail antigo deixa de entrar
+  await db.ref().update(up);
+  return uid;
 }
 
 /* ---------- Perfil e atividade ----------
@@ -1884,13 +1993,13 @@ function apagarUsuario(u, depois){
    #configuracoes/usuario/perfil/{uid}: o administrador geral vendo o perfil de outra pessoa.
    Como no Gestão TI: cartão com a pessoa e, na lateral, Sobre, Atividade e a senha.
    Sobre: clicar num dado abre a edição e "Salvar alterações" grava tudo de uma vez. A própria pessoa
-   muda só o nome (as regras não deixam mais); o administrador geral muda nome, unidade, perfil,
-   status e termos de outra pessoa. Atividade: os números da pessoa em grade 2x2 e, abaixo, os registros
-   dela em auditoria com o filtro, lidos pelo uid (as regras deixam cada um ler só os próprios).
-   Ao lado, só para o administrador geral (o único que as regras deixam ler os registros de todos):
-   "Todas as atividades", o histórico de todo o sistema com filtro por pessoa e por evento. */
+   muda o nome e o e-mail (o e-mail pelo link que o Firebase manda ao e-mail novo; as regras não deixam
+   mudar mais nada). O administrador geral muda nome, e-mail, unidade, perfil, status e termos de outra
+   pessoa; o e-mail novo cria o acesso novo (trocarEmailUsuario). Atividade: os números da pessoa em 2x2.
+   Ao lado, o histórico: "Todas as atividades" para o administrador geral (o único que as regras deixam
+   ler os registros de todos), com filtro por pessoa e por evento; "Minhas atividades" para os outros.
+   Os registros da pessoa juntam os do acesso antigo, quando o e-mail foi trocado (anteriores). */
 const LOTE_ATIVIDADE = 500, PAGINA_ATIVIDADE = 50;
-const situacaoUsuario = u => u.apagado || u.substituido ? "Apagado" : u.ativo ? "Ativo" : "Bloqueado";
 const IC_ENTRAR = svgU('<path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M10 17l5-5-5-5M15 12H3"/>');
 /* Cor e ícone de cada evento na Atividade */
 const TOM_EVENTO = {
@@ -1909,13 +2018,17 @@ const rotuloDia = t => {
 };
 const chavesTermos = t => t ? Object.keys(t).filter(k => t[k] === true).sort().join(",") : "*";
 const CAMPOS_PERFIL = [["nome", "Nome"], ["email", "E-mail"], ["unidade", "Unidade"], ["perfil", "Perfil"], ["ativo", "Status"], ["termos", "Termos que pode gerar"]];
+// o uid da pessoa e os dos acessos antigos dela (antes de trocar o e-mail)
+const uidsDaPessoa = x => [x.uid].concat(Object.keys(x.anteriores || {}).filter(a => a !== x.uid));
 
 function telaPerfilUsuario(uid, proprio = false){
   const eu = uid === usuarioFb.uid, admin = ehAdminGeral();
-  let aba = "sobre", u = null, carregou = false, erroU = "", desde = null;
-  let evs = null, erroEv = "", limite = LOTE_ATIVIDADE, acabou = false, mostrar = PAGINA_ATIVIDADE, filtroEv = "", lendo = false;
-  // Todas as atividades (painel ao lado, só o administrador geral)
-  let gEvs = null, gErro = "", gLimite = LOTE_ATIVIDADE, gAcabou = false, gMostrar = PAGINA_ATIVIDADE, gEv = "", gQuem = "", gLendo = false, gFoco = "";
+  let aba = "sobre", u = null, carregou = false, erroU = "", desde = null, emailPendente = "";
+  // os registros da pessoa: os números da Atividade e, para quem não é administrador geral, o histórico ao lado
+  let evs = null, erroEv = "", limite = LOTE_ATIVIDADE, acabou = false, lendo = false;
+  // o histórico ao lado: Todas as atividades (administrador geral, já filtrado pela pessoa no perfil de outra) ou Minhas atividades
+  let gEvs = null, gErro = "", gLimite = LOTE_ATIVIDADE, gAcabou = false, gLendo = false;
+  let gMostrar = PAGINA_ATIVIDADE, gEv = "", gQuem = admin && !eu ? uid : "", gFoco = "";
   const abertos = new Set();   // dados abertos para editar, à espera de "Salvar alterações"
   $("#conteudo").innerHTML = (proprio
     ? `<div class="cfg-top pp-top"><div><h1 id="ppTit">Meu perfil</h1><p>Seus dados de acesso e tudo o que você fez no sistema</p></div></div>`
@@ -1924,21 +2037,25 @@ function telaPerfilUsuario(uid, proprio = false){
     + `<div class="cfg"><div class="pp" id="ppCorpo"><p class="vazio">Carregando…</p></div></div>`;
   const el = $("#ppCorpo");
   const morto = () => !!(u.apagado || u.substituido);
-  const podeEditar = c => !!u && !morto() && (eu ? c === "nome" : admin && ["nome", "unidade", "perfil", "ativo", "termos"].includes(c));
+  const podeEditar = c => !!u && !morto() && (eu ? c === "nome" || c === "email" : admin && CAMPOS_PERFIL.some(x => x[0] === c));
   const podeSenha = () => !!u && !morto() && (eu || admin);
   const valor = c => c === "nome" ? u.nome : c === "email" ? u.email : c === "unidade" ? nomeUn(u.unidade)
     : c === "perfil" ? (NOME_PERFIL[u.perfil] || u.perfil) : c === "ativo" ? situacaoUsuario(u) : termosDoUsuario(u);
 
   /* ----- Sobre ----- */
   const linha = (c, rot) => {
-    const v = valor(c);
-    const dd = podeEditar(c) ? `<button type="button" class="pp-valor livre" data-campo="${c}" title="Clique para editar" aria-label="${esc(rot)}: ${esc(v)}. Clique para editar"><span>${esc(v)}</span>${ICON.lapis}</button>` : esc(v);
+    const v = valor(c), mostra = c === "ativo" ? pilulaSituacao(u) : esc(v);   // o status vai com a cor
+    let dd = podeEditar(c) ? `<button type="button" class="pp-valor livre" data-campo="${c}" title="Clique para editar" aria-label="${esc(rot)}: ${esc(v)}. Clique para editar"><span>${mostra}</span>${ICON.lapis}</button>` : mostra;
+    if (c === "email" && emailPendente) dd += `<small class="pp-pend">Aguardando você clicar no link enviado para ${esc(emailPendente)}</small>`;
+    if (c === "ativo" && admin && !eu && !morto() && travaDe(u)) dd += `<button type="button" class="sec pp-destrava" data-destrava title="Tira o bloqueio das senhas erradas: a pessoa entra com a senha de sempre">${IC_U.desbloq} Desbloquear</button>`;
     return `<div class="pp-linha" id="ppL-${c}"><dt>${rot}</dt><dd>${dd}</dd></div>`;
   };
   const caixaSobre = () => {
-    const txt = morto() ? "Usuário apagado: os dados ficam só para consulta."
-      : eu ? `Clique no seu nome para editar e depois em “Salvar alterações”. Unidade, perfil, status e termos só ${admin ? "outro administrador" : "o administrador"} muda.`
-      : "Clique num dado para editar e depois em “Salvar alterações”. O e-mail de login não muda.";
+    const atual = u.substituidoPor && admin ? ` <a href="#configuracoes/usuario/perfil/${esc(encodeURIComponent(u.substituidoPor))}">Abrir o perfil atual</a>.` : "";
+    const txt = u.substituido ? "Este acesso foi trocado por um e-mail novo e ficou só para consulta." + atual
+      : morto() ? "Usuário apagado: os dados ficam só para consulta."
+      : eu ? `Clique no seu nome ou no seu e-mail para editar e depois em “Salvar alterações”. Unidade, perfil, status e termos só ${admin ? "outro administrador" : "o administrador"} muda.`
+      : "Clique num dado para editar e depois em “Salvar alterações”. Para trocar o e-mail, o sistema cria o acesso no e-mail novo e a pessoa cria uma senha.";
     const senha = podeSenha() ? `<button type="button" class="sec pp-senha" data-senha>${IC_U.chave} ${eu ? "Alterar senha" : "Redefinir senha"}</button>
       <small>${eu ? "Informe a senha atual e a nova." : "Envia para o e-mail da pessoa o link para criar uma senha nova (vale 1 hora)."}</small>` : "—";
     return `<h2 class="pp-h2">Sobre</h2><p class="pp-txt">${txt}</p>
@@ -1951,12 +2068,16 @@ function telaPerfilUsuario(uid, proprio = false){
   };
   const editor = c => {
     if (c === "nome") return `<input id="ppE-nome" maxlength="80" autocomplete="off" aria-label="Nome" value="${esc(u.nome)}">`;
+    if (c === "email") return `<div class="pp-email-ed"><input id="ppE-email" type="email" maxlength="120" autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="email" aria-label="E-mail novo" value="${esc(u.email)}">
+      ${eu ? `<input id="ppE-senha" type="password" autocomplete="current-password" aria-label="Sua senha atual" placeholder="Sua senha atual, para confirmar">` : ""}
+      <small>${eu ? "Vamos mandar um link para o e-mail novo. O login só muda quando você clicar nele; até lá, continue entrando com o e-mail de hoje."
+        : "Cria o acesso no e-mail novo, com os mesmos dados, e desliga o antigo. A pessoa recebe no e-mail novo o link para criar uma senha."}</small></div>`;
     if (c === "unidade"){
       const falta = u.unidade !== "TODAS" && !UNIDADES.some(x => x[0] === u.unidade);
       return `<select id="ppE-unidade" aria-label="Unidade"><option value="TODAS">Todas as unidades</option>${UNIDADES.map(x => `<option value="${esc(x[0])}">${esc(x[0])} – ${esc(x[1])}</option>`).join("")}${falta ? `<option value="${esc(u.unidade)}">${esc(u.unidade)} (unidade apagada)</option>` : ""}</select>`;
     }
     if (c === "perfil") return `<select id="ppE-perfil" aria-label="Perfil">${Object.entries(NOME_PERFIL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>`;
-    if (c === "ativo") return `<select id="ppE-ativo" aria-label="Status"><option value="1">Ativo</option><option value="0">Bloqueado</option></select>`;
+    if (c === "ativo") return `<select id="ppE-ativo" aria-label="Status"><option value="1">Ativo</option><option value="0">Desativado</option></select>`;
     const modelos = todosModelos().filter(m => !m.removido);
     return `<div class="pp-termos">${linhaChave("Todos os termos", "Inclui os termos cadastrados depois.", interruptor('id="ppE-todos"', !u.termos, "Todos os termos"))}
       <ul class="fu-termos" id="ppE-lista">${modelos.map(m => `<li><label class="chk"><input type="checkbox" value="${esc(familiaDe(m))}" ${u.termos && u.termos[familiaDe(m)] ? "checked" : ""}><span>${esc(m.nome)}${m.ativo ? "" : " <small>(inativo)</small>"}</span></label></li>`).join("") || '<li class="vazio">Nenhum termo cadastrado.</li>'}</ul></div>`;
@@ -1972,20 +2093,26 @@ function telaPerfilUsuario(uid, proprio = false){
     if (c === "termos"){ const t = () => { $("#ppE-lista").hidden = $("#ppE-todos").checked; }; t(); $("#ppE-todos").onchange = t; }
     $("#ppSalvar").hidden = false;
     const f = dd.querySelector("input:not([type=checkbox]),select") || dd.querySelector("input");
-    if (f){ f.focus(); if (c === "nome") f.select(); }
+    if (f){ f.focus(); if (c === "nome" || c === "email") f.select(); }
   };
   const fecharEdicao = () => { abertos.clear(); pintarBox(true); };
-  /* Só o que mudou de verdade vai para o banco e para o histórico */
+  /* Só o que mudou de verdade vai para o banco e para o histórico. O e-mail novo vem à parte: não é gravado direto. */
   const coletar = () => {
     const muda = {}, partes = [];
+    let email = "";
     if (abertos.has("nome")){
       const v = $("#ppE-nome").value.trim().slice(0, 80);
       if (!v) throw "Informe o nome.";
       if (v !== u.nome){ muda.nome = v; partes.push(`nome: ${u.nome} → ${v}`); }
     }
+    if (abertos.has("email")){
+      const v = normEmail($("#ppE-email").value);
+      if (!emailValido(v)) throw MSG_EMAIL;
+      if (v !== normEmail(u.email)){ email = v; partes.push(`e-mail: ${u.email} → ${v}`); }
+    }
     if (abertos.has("unidade")){ const v = $("#ppE-unidade").value; if (v !== u.unidade){ muda.unidade = v; partes.push(`unidade: ${nomeUn(u.unidade)} → ${nomeUn(v)}`); } }
     if (abertos.has("perfil")){ const v = $("#ppE-perfil").value; if (v !== u.perfil){ muda.perfil = v; partes.push(`perfil: ${NOME_PERFIL[u.perfil] || u.perfil} → ${NOME_PERFIL[v] || v}`); } }
-    if (abertos.has("ativo")){ const v = $("#ppE-ativo").value === "1"; if (v !== (u.ativo === true)){ muda.ativo = v; partes.push(v ? "desbloqueado" : "bloqueado"); } }
+    if (abertos.has("ativo")){ const v = $("#ppE-ativo").value === "1"; if (v !== (u.ativo === true)){ muda.ativo = v; partes.push(v ? "ativado" : "desativado"); } }
     if (abertos.has("termos")){
       let t = null;
       if (!$("#ppE-todos").checked){
@@ -1995,38 +2122,79 @@ function telaPerfilUsuario(uid, proprio = false){
       }
       if (chavesTermos(t) !== chavesTermos(u.termos || null)){ muda.termos = t; partes.push("termos: " + (t ? Object.keys(t).join(", ") : "todos")); }
     }
-    return {muda, partes};
+    return {muda, partes, email};
   };
   const salvar = async () => {
     const err = m => { const e = $("#ppErr", el); if (e) e.textContent = m; };
     let r; try { r = coletar(); } catch(m){ return err(String(m)); }
     err("");
-    const {muda, partes} = r;
+    const {muda, partes, email} = r;
     if (!partes.length){ fecharEdicao(); return toast("Nada foi alterado"); }
+    if (email && eu) return trocarMeuEmail(email, muda, partes, err);
+    const detalhe = `${u.email} · ${partes.join(" · ")}${eu ? " (pelo próprio usuário)" : ""}`;
     const gravar = async () => {
+      if (email){   // e-mail de outra pessoa: o acesso novo fica no e-mail novo e o antigo é desligado
+        let novoUid;
+        try { novoUid = await trocarEmailUsuario(u, email, muda); }
+        catch(e){ throw /^auth\//.test(e && e.code || "") ? new Error(erroAuth(e)) : e; }
+        auditar("USUARIO_SALVO", {}, detalhe + " · acesso novo criado e o antigo desligado", novoUid);
+        let enviado = true;
+        try { await enviarLinkSenha(email); } catch(e){ enviado = false; }
+        toast(enviado ? `E-mail trocado. Enviamos para ${email} o link para criar a senha.` : "E-mail trocado, mas o link da senha não foi enviado. Use “Redefinir senha” no perfil.", !enviado);
+        abertos.clear();
+        location.hash = "configuracoes/usuario/perfil/" + encodeURIComponent(novoUid);
+        return;
+      }
       // a própria pessoa grava só o nome (as regras não deixam mudar o resto do próprio usuário)
       if (eu) await db.ref("usuarios/" + uid + "/nome").set(muda.nome);
       else await db.ref("usuarios/" + uid).update(muda);
       Object.assign(u, muda); if (muda.termos === null) delete u.termos;
       if (eu){ perfil.nome = muda.nome; desenharSidebar(abaAtual); }
-      auditar("USUARIO_SALVO", {}, `${u.email} · ${partes.join(" · ")}${eu ? " (pelo próprio usuário)" : ""}`).then(recarregarLogs);
+      auditar("USUARIO_SALVO", {}, detalhe, uid).then(recarregarLogs);
       toast(eu ? "Seu perfil foi atualizado" : "Usuário " + u.nome + " atualizado");
       fecharEdicao(); pintarCard();
     };
-    // dar ou tirar o perfil Administrador e bloquear pedem confirmação, como na janela do usuário
-    const mudaAdmin = !!muda.perfil && (muda.perfil === "ADMIN" || u.perfil === "ADMIN"), bloqueia = muda.ativo === false;
-    if (mudaAdmin || bloqueia){
+    // trocar o e-mail de outra pessoa, dar ou tirar o perfil Administrador e desativar pedem confirmação
+    const mudaAdmin = !!muda.perfil && (muda.perfil === "ADMIN" || u.perfil === "ADMIN"), desativa = muda.ativo === false;
+    if (mudaAdmin || desativa || email){
       const avisos = [];
+      if (email) avisos.push(`O sistema cria o acesso em ${email}, com os mesmos dados, e desliga o acesso de ${u.email}. A pessoa recebe no e-mail novo o link para criar uma senha (a senha antiga deixa de valer). O histórico continua no perfil dela.`);
       if (mudaAdmin) avisos.push(muda.perfil === "ADMIN"
         ? ((muda.unidade || u.unidade) === "TODAS" ? "Com Todas as unidades, a pessoa passa a poder tudo, inclusive cuidar de usuários, termos e configurações." : "A pessoa passa a ter todas as ações de termo da unidade dela.")
         : `A pessoa passa a ter só o que o perfil ${NOME_PERFIL[muda.perfil]} permite em Permissões.`);
-      if (bloqueia) avisos.push("A pessoa perde o acesso ao painel na hora, até ser desbloqueada. O cadastro e o que ela fez continuam guardados.");
-      return confirmar({titulo: "Salvar alterações", sub: `${u.nome} · ${u.email}`, icone: bloqueia ? IC_U.bloq : ICON.user, classeOk: bloqueia ? "perigo-f" : "",
-        botao: "Salvar alterações", texto: avisos.join(" "), acao: async () => { await gravar(); return true; }});
+      if (desativa) avisos.push("A pessoa perde o acesso ao painel na hora, até ser ativada de novo. O cadastro e o que ela fez continuam guardados.");
+      return confirmar({titulo: email ? "Trocar o e-mail de login" : "Salvar alterações", sub: `${u.nome} · ${u.email}`, icone: desativa ? IC_U.bloq : ICON.user, classeOk: desativa ? "perigo-f" : "",
+        botao: email ? "Trocar o e-mail" : "Salvar alterações", texto: avisos.join(" "), acao: async () => { await gravar(); return true; }});
     }
     const b = $("#ppOk", el); if (b) b.disabled = true;
     try { await comCarga("Salvando…", gravar); }
     catch(e){ err("Não foi possível salvar: " + msgErro(e)); }
+    if (b && b.isConnected) b.disabled = false;
+  };
+  /* O próprio e-mail: confirma a senha atual e o Firebase manda o link para o e-mail novo. O login muda
+     quando a pessoa clica no link; na entrada seguinte, sincronizarEmail passa o cadastro para o e-mail novo. */
+  const trocarMeuEmail = async (email, muda, partes, err) => {
+    const cs = $("#ppE-senha", el), senha = cs ? cs.value : "";
+    if (!senha){ err("Para trocar o e-mail, informe a sua senha atual."); if (cs) cs.focus(); return; }
+    const b = $("#ppOk", el); if (b) b.disabled = true;
+    try {
+      await comCarga("Enviando o link…", async () => {
+        const l = (await db.ref(chaveLogin(email)).once("value")).val();
+        if (l && l.uid && l.uid !== uid) throw {code: "auth/email-already-in-use"};
+        await usuarioFb.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(usuarioFb.email, senha));
+        if (muda.nome){ await db.ref("usuarios/" + uid + "/nome").set(muda.nome); u.nome = muda.nome; perfil.nome = muda.nome; desenharSidebar(abaAtual); }
+        await enviarTrocaEmail(usuarioFb, email);
+      });
+      emailPendente = email;
+      auditar("USUARIO_SALVO", {}, `${u.email} · ${partes.join(" · ")} (pelo próprio usuário; o login muda quando ele clicar no link enviado ao e-mail novo)`, uid).then(recarregarLogs);
+      toast(`Enviamos um link para ${email}. O e-mail de login muda quando você clicar nele.`);
+      fecharEdicao(); pintarCard();
+    } catch(e){
+      const c = e && e.code || "";
+      err(/wrong-password|invalid-credential|invalid-login/.test(c) ? "Senha atual incorreta."
+        : /email-already-in-use/.test(c) ? "Este e-mail já é usado por outra conta."
+        : "Não foi possível trocar o e-mail: " + (/^auth\//.test(c) ? erroAuth(e) : msgErro(e)));
+    }
     if (b && b.isConnected) b.disabled = false;
   };
   /* Senha: a própria pessoa troca informando a atual; o administrador manda o link para o e-mail da pessoa */
@@ -2037,19 +2205,33 @@ function telaPerfilUsuario(uid, proprio = false){
     b.disabled = true;
     try {
       await comCarga("Enviando o link…", () => enviarLinkSenha(u.email));
-      auditar("USUARIO_SALVO", {}, "link de senha nova enviado: " + u.email).then(recarregarLogs);
+      auditar("USUARIO_SALVO", {}, "link de senha nova enviado: " + u.email, uid).then(recarregarLogs);
       toast("Link de senha nova enviado para " + u.email);
     } catch(e){ toast("Não foi possível enviar o link: " + erroAuth(e), true); }
     if (b.isConnected) b.disabled = false;
   };
+  /* Desbloquear: tira o bloqueio das senhas erradas (só o administrador geral, no perfil de outra pessoa) */
+  const destravar = async b => {
+    if (b.disabled) return; b.disabled = true;
+    try { await comCarga("Desbloqueando…", () => desbloquearLogin(u)); toast("Login desbloqueado: " + u.nome); pintarCard(); pintarBox(); recarregarLogs(); }
+    catch(e){ toast("Não foi possível desbloquear: " + msgErro(e), true); if (b.isConnected) b.disabled = false; }
+  };
 
   /* ----- Atividade ----- */
-  const nomeQuem = x => x.uid === usuarioFb.uid ? "Você" : x.uid === "paciente" ? "Paciente" : (x.nome || "—");
+  // o uid atual de cada pessoa: os registros do acesso antigo (antes de trocar o e-mail) contam para o novo
+  const donos = () => { const m = {}; todosUsuarios.forEach(y => { if (!y.substituido) Object.keys(y.anteriores || {}).forEach(a => { m[a] = y.uid; }); }); return m; };
+  let dono = {};
+  // no perfil de um acesso antigo, os registros dele ficam com ele (não passam para o acesso novo)
+  const de = id => id === uid && u && u.substituido ? id : dono[id] || id;
+  const nomeQuem = x => {
+    const k = de(x.uid); if (k === usuarioFb.uid) return "Você"; if (k === "paciente") return "Paciente";
+    const c = todosUsuarios.find(y => y.uid === k); return (c && c.nome) || x.nome || "—";
+  };
   // quem fez leva ao perfil da pessoa, quando ela está no cadastro
   const quemFez = x => {
-    const n = esc(nomeQuem(x));
-    if (x.uid === usuarioFb.uid) return `<a href="#perfil">${n}</a>`;
-    return todosUsuarios.some(y => y.uid === x.uid) ? `<a href="#configuracoes/usuario/perfil/${esc(encodeURIComponent(x.uid))}">${n}</a>` : n;
+    const n = esc(nomeQuem(x)), k = de(x.uid);
+    if (k === usuarioFb.uid) return `<a href="#perfil">${n}</a>`;
+    return todosUsuarios.some(y => y.uid === k) ? `<a href="#configuracoes/usuario/perfil/${esc(encodeURIComponent(k))}">${n}</a>` : n;
   };
   const itemAtividade = (x, comQuem) => {
     const [tom, ic] = TOM_EVENTO[x.evento] || ["navy", IC_U.raio], em = Number(x.em) || 0;
@@ -2078,44 +2260,42 @@ function telaPerfilUsuario(uid, proprio = false){
     if (!evs) return cab + '<p class="vazio">Carregando…</p>';
     const conta = ev => evs.filter(x => x.evento === ev).length, login = evs.find(x => x.evento === "LOGIN");
     const nums = [["Último acesso", login ? fmt(login.em) : "—"], ["Links gerados", num(conta("LINK_GERADO"))], ["Links cancelados", num(conta("LINK_CANCELADO"))], ["PDFs baixados", num(conta("PDF_BAIXADO"))]];
-    const tipos = Object.keys(ROT_EVENTO).filter(k => conta(k));
-    if (filtroEv && !tipos.includes(filtroEv)) filtroEv = "";
-    const l = filtroEv ? evs.filter(x => x.evento === filtroEv) : evs, vis = l.slice(0, mostrar), tit = eu ? "Meus registros" : "Registros de " + u.nome;
     return cab + `<div class="pp-nums">${nums.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join("")}</div>
-      <section class="pp-reg" aria-labelledby="ppRegT">
-        <div class="pp-reg-cab"><h3 id="ppRegT">${esc(tit)}</h3><span class="pp-conta">${contaReg(evs.length, acabou)}</span></div>
-        <div class="pp-filtro"><select id="ppEv" aria-label="Filtrar por evento"><option value="">Todos os eventos (${num(evs.length)})</option>${tipos.map(k => `<option value="${k}"${k === filtroEv ? " selected" : ""}>${esc(ROT_EVENTO[k])} (${num(conta(k))})</option>`).join("")}</select>
-          <small>${l.length > vis.length ? `Mostrando ${num(vis.length)} de ${num(l.length)}` : ""}</small></div>
-        <div class="pp-reg-lista" id="ppRegL" tabindex="0" aria-label="${esc(tit)}">${l.length ? porDia(vis, false, "h4") : `<p class="vazio">${evs.length ? "Nenhum registro deste evento." : eu ? "Nenhuma atividade registrada ainda." : "Nenhuma atividade registrada para esta pessoa."}</p>`}
-          ${botaoMais("pp", l.length, vis.length, acabou, lendo)}</div>
-      </section>
-      <p class="hint">${eu ? "Tudo o que você faz" : "Tudo o que a pessoa faz"} no sistema fica registrado aqui: entrar e sair, links gerados, mensagens copiadas, cancelamentos, PDFs e planilhas baixados, troca de senha e alterações de cadastro. Os registros não podem ser alterados nem apagados.${acabou ? "" : ` Os números contam os ${num(evs.length)} registros mais recentes.`}</p>`;
+      <p class="hint">${eu ? "Os números contam o que você fez" : "Os números contam o que a pessoa fez"} no sistema${acabou ? "" : `, nos ${num(evs.length)} registros mais recentes`}. Cada registro, com o dia e a hora, fica em “${admin ? "Todas as atividades" : "Minhas atividades"}”, ao lado${admin && !eu ? ", já filtrado por esta pessoa" : ""}. Os registros não podem ser alterados nem apagados.</p>`;
   };
-  /* ----- Todas as atividades: o histórico de todo o sistema, ao lado (só o administrador geral) ----- */
+  /* ----- O histórico ao lado: Todas as atividades (administrador geral) ou Minhas atividades ----- */
+  const fonte = () => admin ? {l: gEvs, erro: gErro, ocupado: gLendo, fim: gAcabou} : {l: evs, erro: erroEv, ocupado: lendo, fim: acabou};
   const caixaGeral = () => {
-    const cab = `<div class="pp-cab"><div><h2 class="pp-h2" id="ppGT">Todas as atividades</h2><p class="pp-txt">Tudo o que é feito no sistema, por todos os usuários</p></div>${botaoAtual("ppGAtual", gLendo, "Atualizar todas as atividades")}</div>`;
-    if (gErro) return cab + `<p class="vazio erro">${esc(gErro)}</p>`;
-    if (!gEvs) return cab + '<p class="vazio">Carregando…</p>';
-    // pessoas que aparecem nos registros, com o nome do cadastro quando ainda existe; você primeiro e os pacientes no fim
-    const pessoas = new Map();
-    gEvs.forEach(x => {
-      if (pessoas.has(x.uid)) return;
-      const c = todosUsuarios.find(y => y.uid === x.uid);
-      pessoas.set(x.uid, x.uid === usuarioFb.uid ? "Você" : x.uid === "paciente" ? "Pacientes (pelo link do termo)" : (c && c.nome) || x.nome || x.uid);
-    });
-    const ordem = [...pessoas].sort((a, b) => (b[0] === usuarioFb.uid) - (a[0] === usuarioFb.uid) || (a[0] === "paciente") - (b[0] === "paciente") || a[1].localeCompare(b[1], "pt-BR"));
-    if (gQuem && !pessoas.has(gQuem)) gQuem = "";
-    const daPessoa = gQuem ? gEvs.filter(x => x.uid === gQuem) : gEvs, conta = ev => daPessoa.filter(x => x.evento === ev).length;
-    const tipos = Object.keys(ROT_EVENTO).filter(k => conta(k));
+    const f = fonte(), tit = admin ? "Todas as atividades" : "Minhas atividades";
+    const cab = `<div class="pp-cab"><div><h2 class="pp-h2" id="ppGT">${tit}</h2><p class="pp-txt">${admin ? "Tudo o que é feito no sistema, por todos os usuários" : "Tudo o que você fez no sistema"}</p></div>${botaoAtual("ppGAtual", f.ocupado, "Atualizar " + tit.toLowerCase())}</div>`;
+    if (f.erro) return cab + `<p class="vazio erro">${esc(f.erro)}</p>`;
+    if (!f.l) return cab + '<p class="vazio">Carregando…</p>';
+    let base = f.l, filtroQuem = "";
+    if (admin){
+      dono = donos();
+      // pessoas que aparecem nos registros, com o nome do cadastro; você primeiro e os pacientes no fim
+      const pessoas = new Map();
+      if (!eu && u) pessoas.set(uid, u.nome);   // o perfil aberto aparece no filtro mesmo sem registros
+      f.l.forEach(x => {
+        const k = de(x.uid); if (pessoas.has(k)) return;
+        const c = todosUsuarios.find(y => y.uid === k);
+        pessoas.set(k, k === usuarioFb.uid ? "Você" : k === "paciente" ? "Pacientes (pelo link do termo)" : (c && c.nome) || x.nome || k);
+      });
+      const ordem = [...pessoas].sort((a, b) => (b[0] === usuarioFb.uid) - (a[0] === usuarioFb.uid) || (a[0] === "paciente") - (b[0] === "paciente") || String(a[1]).localeCompare(String(b[1]), "pt-BR"));
+      if (gQuem && !pessoas.has(gQuem)) gQuem = "";
+      // a pessoa: o que ela fez e o que mudaram no cadastro dela (alvo)
+      if (gQuem) base = f.l.filter(x => de(x.uid) === gQuem || (x.alvo && de(x.alvo) === gQuem));
+      filtroQuem = `<select id="ppGQuem" aria-label="Filtrar por pessoa"><option value="">Todas as pessoas (${num(pessoas.size)})</option>${ordem.map(([k, v]) => `<option value="${esc(k)}"${k === gQuem ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
+    }
+    const conta = ev => base.filter(x => x.evento === ev).length, tipos = Object.keys(ROT_EVENTO).filter(k => conta(k));
     if (gEv && !tipos.includes(gEv)) gEv = "";
-    const l = gEv ? daPessoa.filter(x => x.evento === gEv) : daPessoa, vis = l.slice(0, gMostrar);
-    return cab + `<div class="pp-g-filtros">
-        <select id="ppGQuem" aria-label="Filtrar por pessoa"><option value="">Todas as pessoas (${num(pessoas.size)})</option>${ordem.map(([k, v]) => `<option value="${esc(k)}"${k === gQuem ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>
-        <select id="ppGEv" aria-label="Filtrar por evento"><option value="">Todos os eventos (${num(daPessoa.length)})</option>${tipos.map(k => `<option value="${k}"${k === gEv ? " selected" : ""}>${esc(ROT_EVENTO[k])} (${num(conta(k))})</option>`).join("")}</select></div>
-      <div class="pp-g-info"><span class="pp-conta">${contaReg(gEvs.length, gAcabou)}</span><small>${l.length > vis.length ? `Mostrando ${num(vis.length)} de ${num(l.length)}` : l.length !== gEvs.length ? `${num(l.length)} no filtro` : ""}</small></div>
-      <div class="pp-g-lista" id="ppGL" tabindex="0" aria-label="Todas as atividades">${l.length ? porDia(vis, true, "h3") : '<p class="vazio">Nenhum registro neste filtro.</p>'}
-        ${botaoMais("ppG", l.length, vis.length, gAcabou, gLendo)}</div>
-      <p class="pp-g-pe">Os registros não podem ser alterados nem apagados. <a href="#configuracoes/dados/historico">Ver por período</a></p>`;
+    const l = gEv ? base.filter(x => x.evento === gEv) : base, vis = l.slice(0, gMostrar);
+    return cab + `<div class="pp-g-filtros">${filtroQuem}
+        <select id="ppGEv" aria-label="Filtrar por evento"><option value="">Todos os eventos (${num(base.length)})</option>${tipos.map(k => `<option value="${k}"${k === gEv ? " selected" : ""}>${esc(ROT_EVENTO[k])} (${num(conta(k))})</option>`).join("")}</select></div>
+      <div class="pp-g-info"><span class="pp-conta">${contaReg(f.l.length, f.fim)}</span><small>${l.length > vis.length ? `Mostrando ${num(vis.length)} de ${num(l.length)}` : l.length !== f.l.length ? `${num(l.length)} no filtro` : ""}</small></div>
+      <div class="pp-g-lista" id="ppGL" tabindex="0" aria-label="${tit}">${l.length ? porDia(vis, admin, "h3") : `<p class="vazio">${f.l.length ? "Nenhum registro neste filtro." : "Nenhuma atividade registrada ainda."}</p>`}
+        ${botaoMais("ppG", l.length, vis.length, f.fim, f.ocupado)}</div>
+      <p class="pp-g-pe">Os registros não podem ser alterados nem apagados.${admin ? ' <a href="#configuracoes/dados/historico">Ver por período</a>' : ""}</p>`;
   };
   // redesenha sem perder a rolagem da lista; topo = true volta ao começo (filtro trocado)
   const pintarGeral = (topo = false) => {
@@ -2133,20 +2313,23 @@ function telaPerfilUsuario(uid, proprio = false){
       gEvs = l.sort((a, b) => (b.em || 0) - (a.em || 0)); gAcabou = l.length < gLimite; gErro = "";
     }).catch(e => { gErro = msgErro(e); }).then(() => { gLendo = false; pintarGeral(); });
   };
-  /* Os registros da pessoa, do mais novo para o mais antigo. O filtro pelo uid se repete aqui, por garantia. */
+  const pintarRegistros = () => { if (aba === "ativ") pintarBox(); if (!admin) pintarGeral(); };
+  /* Os registros da pessoa (e dos acessos antigos dela), do mais novo para o mais antigo. O filtro pelo uid se repete aqui, por garantia. */
   const lerAtividade = () => {
-    if (lendo) return;
-    lendo = true; if (aba === "ativ") pintarBox();
-    db.ref("auditoria").orderByChild("uid").equalTo(uid).limitToLast(limite).once("value").then(s => {
-      const l = []; s.forEach(c => { const v = c.val(); if (v && v.uid === uid) l.push(v); });
-      evs = l.sort((a, b) => (b.em || 0) - (a.em || 0)); acabou = l.length < limite; erroEv = "";
-    }).catch(e => { erroEv = msgErro(e); }).then(() => { lendo = false; if (aba === "ativ") pintarBox(); });
+    if (lendo || !u) return;
+    lendo = true; pintarRegistros();
+    const ids = uidsDaPessoa(u), lim = limite;
+    Promise.all(ids.map(id => db.ref("auditoria").orderByChild("uid").equalTo(id).limitToLast(lim).once("value"))).then(ss => {
+      const l = []; let cheio = false;
+      ss.forEach((s, i) => { let n = 0; s.forEach(c => { const v = c.val(); if (v && v.uid === ids[i]){ l.push(v); n++; } }); if (n >= lim) cheio = true; });
+      evs = l.sort((a, b) => (b.em || 0) - (a.em || 0)); acabou = !cheio; erroEv = "";
+    }).catch(e => { erroEv = msgErro(e); }).then(() => { lendo = false; pintarRegistros(); });
   };
-  // depois de salvar alguma coisa aqui, as duas listas já mostram o registro novo
+  // depois de salvar alguma coisa aqui, os números e o histórico já mostram o registro novo
   const recarregarLogs = () => {
     if (!el.isConnected) return;
-    if (evs || erroEv) lerAtividade();
-    if (gEvs || gErro) lerGeral();
+    lerAtividade();
+    if (admin) lerGeral();
   };
 
   /* ----- Desenho ----- */
@@ -2157,43 +2340,42 @@ function telaPerfilUsuario(uid, proprio = false){
     c.innerHTML = `<span class="pp-av ${p}" aria-hidden="true">${esc(iniciais(u.nome))}</span>
       <div class="pp-quem"><b class="pp-nome">${esc(u.nome)}</b><span class="pp-mail">${esc(u.email)}</span>
         <dl class="pp-stats"><div><dt>Membro desde</dt><dd>${esc(soData(desde))}</dd></div><div><dt>Unidade</dt><dd>${esc(nomeUn(u.unidade))}</dd></div>
-          <div><dt>Perfil</dt><dd>${esc(NOME_PERFIL[u.perfil] || u.perfil)}</dd></div><div><dt>Status</dt><dd>${esc(situacaoUsuario(u))}</dd></div></dl></div>
+          <div><dt>Perfil</dt><dd>${esc(NOME_PERFIL[u.perfil] || u.perfil)}</dd></div><div><dt>Status</dt><dd>${pilulaSituacao(u)}</dd></div></dl></div>
       ${acoes ? `<button type="button" class="sec pp-acoes" id="ppAcoes">${ICON.user} Acessos e ações</button>` : ""}`;
     if ($("#ppAcoes", c)) $("#ppAcoes", c).onclick = () => abrirUsuario(uid);
     const s = $("#ppSenha", el); if (s) s.hidden = !podeSenha();
   };
-  // com dados abertos para editar, a caixa Sobre não é redesenhada (o que foi digitado fica);
-  // a lista de registros mantém a rolagem, menos quando topo = true (filtro trocado)
-  const pintarBox = (forcar = false, topo = false) => {
+  // com dados abertos para editar, a caixa Sobre não é redesenhada (o que foi digitado fica)
+  const pintarBox = (forcar = false) => {
     const box = $("#ppBox", el); if (!box || !u) return;
     if (aba === "sobre" && abertos.size && !forcar) return;
-    const sc = $("#ppRegL", box), y = sc && !topo ? sc.scrollTop : 0;
     box.innerHTML = aba === "sobre" ? caixaSobre() : caixaAtiv();
-    const n = $("#ppRegL", box); if (n) n.scrollTop = y;
   };
   const montar = () => {
-    el.classList.toggle("com-geral", admin);
+    el.classList.add("com-geral");
     el.innerHTML = `<div class="pp-esq"><section class="pp-card" id="ppCard"></section>
       <div class="pp-meio"><nav class="pp-nav" aria-label="Perfil">
           <button type="button" data-aba="sobre" aria-pressed="true">${IC_U.sobre}<span>Sobre</span></button>
           <button type="button" data-aba="ativ" aria-pressed="false">${IC_U.ativ}<span>Atividade</span></button>
           <button type="button" class="pp-nav-senha" id="ppSenha" title="${eu ? "Troque a sua senha informando a senha atual" : "Manda para o e-mail da pessoa o link para criar uma senha nova (vale 1 hora)"}">${IC_U.chave}<span>${eu ? "Alterar senha" : "Redefinir senha"}</span></button></nav>
         <section class="pp-box" id="ppBox"></section></div></div>
-      ${admin ? '<aside class="pp-geral" id="ppGeral" aria-labelledby="ppGT"></aside>' : ""}`;
+      <aside class="pp-geral" id="ppGeral" aria-labelledby="ppGT"></aside>`;
     const g = $("#ppGeral", el);
-    if (g){
-      g.onclick = e => {
-        const t = e.target.closest("button"); if (!t || t.disabled) return;
-        if (t.id === "ppGAtual"){ gFoco = "ppGAtual"; return lerGeral(); }
-        if (t.id === "ppGMais"){ gMostrar += PAGINA_ATIVIDADE; gFoco = "ppGMais"; return pintarGeral(); }
-        if (t.id === "ppGAntigos"){ gLimite += LOTE_ATIVIDADE; gMostrar += PAGINA_ATIVIDADE; gFoco = "ppGMais"; return lerGeral(); }
-      };
-      g.onchange = e => {
-        const id = e.target.id;
-        if (id === "ppGQuem") gQuem = e.target.value; else if (id === "ppGEv") gEv = e.target.value; else return;
-        gMostrar = PAGINA_ATIVIDADE; gFoco = id; pintarGeral(true);
-      };
-    }
+    g.onclick = e => {
+      const t = e.target.closest("button"); if (!t || t.disabled) return;
+      if (t.id === "ppGAtual"){ gFoco = "ppGAtual"; return admin ? lerGeral() : lerAtividade(); }
+      if (t.id === "ppGMais"){ gMostrar += PAGINA_ATIVIDADE; gFoco = "ppGMais"; return pintarGeral(); }
+      if (t.id === "ppGAntigos"){
+        gMostrar += PAGINA_ATIVIDADE; gFoco = "ppGMais";
+        if (admin){ gLimite += LOTE_ATIVIDADE; return lerGeral(); }
+        limite += LOTE_ATIVIDADE; return lerAtividade();
+      }
+    };
+    g.onchange = e => {
+      const id = e.target.id;
+      if (id === "ppGQuem") gQuem = e.target.value; else if (id === "ppGEv") gEv = e.target.value; else return;
+      gMostrar = PAGINA_ATIVIDADE; gFoco = id; pintarGeral(true);
+    };
     $(".pp-nav", el).onclick = e => {
       const b = e.target.closest("button"); if (!b) return;
       if (b.id === "ppSenha") return acaoSenha(b);
@@ -2211,11 +2393,9 @@ function telaPerfilUsuario(uid, proprio = false){
       if (t.id === "ppDesc") return fecharEdicao();
       if (t.id === "ppOk") return salvar();
       if (t.hasAttribute("data-senha")) return acaoSenha(t);
-      if (t.id === "ppMais"){ mostrar += PAGINA_ATIVIDADE; pintarBox(); const n = $("#ppMais", el) || $("#ppAntigos", el); if (n) n.focus({preventScroll: true}); return; }
-      if (t.id === "ppAntigos"){ limite += LOTE_ATIVIDADE; mostrar += PAGINA_ATIVIDADE; return lerAtividade(); }
+      if (t.hasAttribute("data-destrava")) return destravar(t);
       if (t.id === "ppAtual") return lerAtividade();
     };
-    box.onchange = e => { if (e.target.id === "ppEv"){ filtroEv = e.target.value; mostrar = PAGINA_ATIVIDADE; pintarBox(false, true); $("#ppEv", el).focus(); } };
     box.onkeydown = e => {
       if (aba !== "sobre" || !abertos.size) return;
       if (e.key === "Enter" && e.target.matches("input:not([type=checkbox])")){ e.preventDefault(); salvar(); }
@@ -2233,9 +2413,12 @@ function telaPerfilUsuario(uid, proprio = false){
     if (desde === null){
       desde = u.criadoEm || 0;
       if (!desde && admin) db.ref("cadastros/" + uid + "/em").once("value").then(s => { desde = s.val() || 0; if (desde){ pintarCard(); pintarBox(); } }).catch(() => {});
+      // o bloqueio das senhas erradas fica no registro do login (para o status Bloqueado)
+      if (u.email) db.ref(chaveLogin(u.email) + "/falhas/ate").once("value").then(s => { travas[uid] = Number(s.val()) || 0; if (travaDe(u)){ pintarCard(); pintarBox(); } }).catch(() => {});
     }
     if (!$("#ppCard", el)){
       montar();
+      lerAtividade();
       if (admin){ if (gEvs || gErro) pintarGeral(); else lerGeral(); }
     }
     pintarCard(); pintarBox();

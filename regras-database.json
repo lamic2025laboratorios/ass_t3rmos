@@ -16,6 +16,7 @@
           ".validate": "newData.isString() && newData.val().matches(/^[a-z0-9._-]{3,30}$/)"
         },
         "email": {
+          ".write": "auth != null && auth.uid === $uid && auth.token.email_verified === true && data.exists() && newData.val() === auth.token.email && data.parent().child('ativo').val() === true && data.parent().child('apagado').val() !== true && data.parent().child('substituido').val() !== true",
           ".validate": "newData.isString() && newData.val().length <= 120 && newData.val().matches(/^[a-z0-9._+-]+@[a-z0-9-]+([.][a-z0-9-]+)*[.][a-z]{2,}$/)"
         },
         "unidade": {
@@ -33,11 +34,22 @@
         "substituido": {
           ".validate": "newData.isBoolean()"
         },
+        "substituidoPor": {
+          ".validate": "newData.isString() && newData.val().length <= 128"
+        },
+        "anterior": {
+          ".validate": "newData.isString() && newData.val().length <= 128 && root.child('usuarios/' + newData.val()).exists()"
+        },
+        "anteriores": {
+          "$a": {
+            ".validate": "newData.val() === true && $a.length <= 128 && root.child('usuarios/' + $a).exists()"
+          }
+        },
         "apagado": {
           ".validate": "newData.isBoolean()"
         },
         "criadoEm": {
-          ".validate": "newData.isNumber() && (newData.val() === now || newData.val() === data.val())"
+          ".validate": "newData.isNumber() && (newData.val() === now || newData.val() === data.val() || (newData.parent().child('anterior').isString() && newData.val() === root.child('usuarios/' + newData.parent().child('anterior').val() + '/criadoEm').val()))"
         },
         "termos": {
           "$familia": {
@@ -52,7 +64,7 @@
     "logins": {
       "$email": {
         ".read": true,
-        ".write": "(auth != null && auth.token.email_verified === true && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS') || (auth != null && !root.child('usuarios').exists() && newData.child('uid').val() === auth.uid && newData.child('email').val() === auth.token.email) || (auth != null && !data.exists() && newData.child('uid').val() === auth.uid && newData.child('email').val() === auth.token.email && !root.child('usuarios/' + auth.uid).exists() && !root.child('cadastros/' + auth.uid).exists() && newData.parent().parent().child('cadastros/' + auth.uid + '/situacao').val() === 'PENDENTE' && newData.parent().parent().child('cadastros/' + auth.uid + '/email').val() === auth.token.email)",
+        ".write": "(auth != null && auth.token.email_verified === true && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS') || (auth != null && !root.child('usuarios').exists() && newData.child('uid').val() === auth.uid && newData.child('email').val() === auth.token.email) || (auth != null && !data.exists() && newData.child('uid').val() === auth.uid && newData.child('email').val() === auth.token.email && !root.child('usuarios/' + auth.uid).exists() && !root.child('cadastros/' + auth.uid).exists() && newData.parent().parent().child('cadastros/' + auth.uid + '/situacao').val() === 'PENDENTE' && newData.parent().parent().child('cadastros/' + auth.uid + '/email').val() === auth.token.email) || (auth != null && auth.token.email_verified === true && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/apagado').val() !== true && root.child('usuarios/' + auth.uid + '/substituido').val() !== true && ((newData.exists() && newData.child('uid').val() === auth.uid && newData.child('email').val() === auth.token.email && !newData.child('falhas').exists() && (!data.exists() || data.child('uid').val() === auth.uid)) || (!newData.exists() && data.child('uid').val() === auth.uid && data.child('email').val() !== auth.token.email)))",
         ".validate": "newData.hasChildren(['email', 'uid']) && $email === newData.child('email').val().replace('.', ',')",
         "email": {
           ".validate": "newData.isString() && newData.val().length <= 120 && newData.val().matches(/^[a-z0-9._+-]+@[a-z0-9-]+([.][a-z0-9-]+)*[.][a-z]{2,}$/)"
@@ -419,7 +431,7 @@
       }
     },
     "auditoria": {
-      ".read": "((auth != null && auth.token.email_verified === true && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS') && (query.orderByChild === 'em' || query.orderByChild === 'uid')) || (auth != null && auth.token.email_verified === true && root.child('usuarios/' + auth.uid + '/ativo').val() === true && query.orderByChild === 'uid' && query.equalTo === auth.uid)",
+      ".read": "((auth != null && auth.token.email_verified === true && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS') && (query.orderByChild === 'em' || query.orderByChild === 'uid')) || (auth != null && auth.token.email_verified === true && root.child('usuarios/' + auth.uid + '/ativo').val() === true && query.orderByChild === 'uid' && (query.equalTo === auth.uid || root.child('usuarios/' + auth.uid + '/anteriores/' + query.equalTo).val() === true))",
       ".indexOn": [
         "em",
         "uid"
@@ -450,6 +462,9 @@
         },
         "detalhe": {
           ".validate": "newData.isString() && newData.val().length <= 400"
+        },
+        "alvo": {
+          ".validate": "newData.isString() && newData.val().length <= 128"
         },
         "$outro": {
           ".validate": false
