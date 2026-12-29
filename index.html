@@ -27,10 +27,11 @@
     <button type="button" class="sb-ham" id="sbToggle" aria-label="Recolher menu" aria-expanded="true" aria-controls="sidebar"><svg viewBox="0 0 24 24" fill="none" width="18" height="18" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
   </div>
   <nav class="sb-nav" id="sbNav" aria-label="Painel"></nav>
-  <button type="button" class="sb-conta" id="sbConta" aria-expanded="false" aria-controls="sbMenu"></button>
+  <!-- A bolinha (e o nome) abre o perfil; a seta abre o menu da conta -->
+  <div class="sb-conta" id="sbConta"><button type="button" class="sb-eu" id="sbEu"></button><button type="button" class="sb-mais" id="sbMais" aria-expanded="false" aria-controls="sbMenu" aria-label="Menu da conta" title="Menu da conta"></button></div>
 </aside>
 <!-- Fora da barra para não serem cortados pelo overflow dela -->
-<div class="sb-menu" id="sbMenu" hidden><button type="button" id="sair"></button></div>
+<div class="sb-menu" id="sbMenu" hidden><button type="button" id="meuPerfil"></button><button type="button" id="sair"></button></div>
 <div class="sb-tip" id="sbTip" aria-hidden="true" hidden></div>
 <div class="sb-fundo" id="sbFundo"></div>
 

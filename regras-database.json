@@ -9,6 +9,7 @@
         ".write": "((auth != null && auth.token.email_verified === true && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS') && $uid !== auth.uid) || (auth != null && auth.uid === $uid && !root.child('usuarios').exists() && newData.child('perfil').val() === 'ADMIN' && newData.child('unidade').val() === 'TODAS' && newData.child('ativo').val() === true)",
         ".validate": "newData.hasChildren(['nome', 'email', 'unidade', 'perfil', 'ativo'])",
         "nome": {
+          ".write": "auth != null && auth.uid === $uid && auth.token.email_verified === true && data.exists() && newData.exists() && data.parent().child('ativo').val() === true && data.parent().child('apagado').val() !== true && data.parent().child('substituido').val() !== true",
           ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 80"
         },
         "usuario": {
@@ -418,12 +419,13 @@
       }
     },
     "auditoria": {
-      ".read": "(auth != null && auth.token.email_verified === true && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS') && query.orderByChild === 'em'",
+      ".read": "((auth != null && auth.token.email_verified === true && root.child('usuarios/' + auth.uid + '/ativo').val() === true && root.child('usuarios/' + auth.uid + '/perfil').val() === 'ADMIN' && root.child('usuarios/' + auth.uid + '/unidade').val() === 'TODAS') && (query.orderByChild === 'em' || query.orderByChild === 'uid')) || (auth != null && auth.token.email_verified === true && root.child('usuarios/' + auth.uid + '/ativo').val() === true && query.orderByChild === 'uid' && query.equalTo === auth.uid)",
       ".indexOn": [
-        "em"
+        "em",
+        "uid"
       ],
       "$id": {
-        ".write": "!data.exists() && ((auth != null && auth.token.email_verified === true && root.child('usuarios/' + auth.uid + '/ativo').val() === true && newData.child('uid').val() === auth.uid && newData.child('evento').val().matches(/^(LOGIN|LINK_GERADO|LINK_CANCELADO|PDF_BAIXADO|USUARIO_SALVO|CONFIG_SALVA|TERMO_SALVO)$/)) || (newData.child('uid').val() === 'paciente' && newData.child('nome').val() === 'paciente' && newData.child('evento').val().matches(/^(LINK_ABERTO|ASSINADO)$/) && newData.child('token').val().matches(/^[a-f0-9]{40}$/) && root.child('termos/' + newData.child('token').val() + '/publico/status').val() === 'PENDENTE' && now <= root.child('termos/' + newData.child('token').val() + '/publico/expiraEm').val() && root.child('termos/' + newData.child('token').val() + '/acesso/codigo').val() === root.child('termos/' + newData.child('token').val() + '/senha').val() && newData.child('pedido').val() === root.child('termos/' + newData.child('token').val() + '/publico/pedido').val() && newData.child('unidade').val() === root.child('termos/' + newData.child('token').val() + '/publico/unidade').val()))",
+        ".write": "!data.exists() && ((auth != null && auth.token.email_verified === true && root.child('usuarios/' + auth.uid + '/ativo').val() === true && newData.child('uid').val() === auth.uid && newData.child('evento').val().matches(/^(LOGIN|SAIU|SENHA_ALTERADA|LINK_GERADO|MENSAGEM_COPIADA|LINK_CANCELADO|PDF_BAIXADO|PLANILHA_BAIXADA|USUARIO_SALVO|CONFIG_SALVA|TERMO_SALVO)$/)) || (newData.child('uid').val() === 'paciente' && newData.child('nome').val() === 'paciente' && newData.child('evento').val().matches(/^(LINK_ABERTO|ASSINADO)$/) && newData.child('token').val().matches(/^[a-f0-9]{40}$/) && root.child('termos/' + newData.child('token').val() + '/publico/status').val() === 'PENDENTE' && now <= root.child('termos/' + newData.child('token').val() + '/publico/expiraEm').val() && root.child('termos/' + newData.child('token').val() + '/acesso/codigo').val() === root.child('termos/' + newData.child('token').val() + '/senha').val() && newData.child('pedido').val() === root.child('termos/' + newData.child('token').val() + '/publico/pedido').val() && newData.child('unidade').val() === root.child('termos/' + newData.child('token').val() + '/publico/unidade').val()))",
         ".validate": "newData.hasChildren(['em', 'evento', 'uid', 'nome', 'token', 'pedido', 'unidade', 'detalhe'])",
         "em": {
           ".validate": "newData.val() === now"

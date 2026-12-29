@@ -45,6 +45,8 @@ function auditar(evento, t = {}, detalhe = ""){
     token: t.token || "", pedido: t.pedido || "", unidade: t.unidade || "", detalhe: String(detalhe || "").slice(0, 400)
   }).catch(e => registrarErro("auditoria", e));
 }
+/* A saída fica no histórico da pessoa: grava antes de desconectar (depois o banco não aceita) e espera no máximo 1,5 s */
+const registrarSaida = como => Promise.race([auditar("SAIU", {}, como), new Promise(fim => setTimeout(fim, 1500))]);
 
 /* =====================================================
    CONFIGURAÇÕES GRAVADAS NO BANCO
@@ -109,8 +111,9 @@ function ouvirPerfil(u){
       mostrarCarga("Saindo do sistema…", false);
       perfil = null; auth.signOut(); return;
     }
-    const antes = JSON.stringify([perfil.perfil, perfil.unidade]), termos = JSON.stringify(perfil.termos || null);
+    const antes = JSON.stringify([perfil.perfil, perfil.unidade]), termos = JSON.stringify(perfil.termos || null), nome = perfil.nome;
     perfil = p;
+    if (p.nome !== nome && $("#sbEu")) desenharSidebar(abaAtual);   // nome novo (no próprio perfil) aparece na barra lateral
     if (JSON.stringify([p.perfil, p.unidade]) !== antes){ ouvirCadastros(); rota(); }
     else if (JSON.stringify(p.termos || null) !== termos) aoMudarConfig();
   }, () => {});
@@ -156,13 +159,15 @@ function rota(){
   if (!authPronto){ telaEntrada(CARREGANDO_AU); return; }
   if (!usuarioFb || !perfil) return telaLogin();
   const aba = h.slice(1).split("/")[0];
-  telaPainel(aba === "dashboard" && pode("dashboard") ? "dashboard" : aba === "configuracoes" || aba === "usuarios" ? "configuracoes" : "atendimento");
+  telaPainel(aba === "dashboard" && pode("dashboard") ? "dashboard" : aba === "configuracoes" || aba === "usuarios" ? "configuracoes" : aba === "perfil" ? "perfil" : "atendimento");
 }
 /* Trocar de tela no painel abre a tela de carregamento leve até a nova tela ficar pronta */
 function textoAbrindo(){
   const [a, s, ss] = location.hash.slice(1).split("/");
   if (a === "dashboard") return "Abrindo o Dashboard…";
+  if (a === "perfil") return "Abrindo o seu perfil…";
   if (a !== "configuracoes" && a !== "usuarios") return "Abrindo o Atendimento…";
+  if (s === "usuario" && ss === "perfil") return "Abrindo o perfil…";
   const aba = s && abasConfig().find(x => x.id === s), sub = aba && ss && aba.subs.find(x => x[0] === ss);
   return "Abrindo " + (sub ? sub[1] : aba ? aba.nome : "as Configurações") + "…";
 }
@@ -802,12 +807,15 @@ async function aoMudarLogin(u){
 /* Sai sozinho depois de um tempo sem uso (computador compartilhado no balcão) */
 let ultimoUso = Date.now();
 ["pointerdown", "keydown", "wheel", "touchstart"].forEach(ev => addEventListener(ev, () => { if (!sessaoVencida()) ultimoUso = Date.now(); }, {capture: true, passive: true}));
+let saindoPorTempo = false;
 function sessaoVencida(){
+  if (saindoPorTempo) return true;
   if (!usuarioFb || !perfil || Date.now() - ultimoUso < CONFIG.INATIVIDADE_MIN * 60000) return false;
+  saindoPorTempo = true;
   msgLogin = `Sessão encerrada após ${CONFIG.INATIVIDADE_MIN} minutos sem uso. Entre de novo.`;
   document.querySelectorAll(".modal").forEach(m => m.remove());
   mostrarCarga("Saindo do sistema…", false);
-  perfil = null; auth.signOut();
+  registrarSaida(`sessão encerrada após ${CONFIG.INATIVIDADE_MIN} minutos sem uso`).then(() => { saindoPorTempo = false; perfil = null; auth.signOut(); });
   return true;
 }
 setInterval(sessaoVencida, 15000);
@@ -834,7 +842,7 @@ function abrirTrocaSenha(obrigatoria){
     $("#tsLink").onclick = async () => {   // o mesmo link do "Esqueci a senha", para o e-mail de quem está logado
       const b = $("#tsLink"), email = auth.currentUser && auth.currentUser.email; if (!email || b.disabled) return;
       b.disabled = true;
-      try { await comCarga("Enviando o link…", () => enviarLinkSenha(email)); fechar(); toast("Enviamos para " + email + " o link para criar uma senha nova"); }
+      try { await comCarga("Enviando o link…", () => enviarLinkSenha(email)); auditar("USUARIO_SALVO", {}, "link de senha nova enviado para o próprio e-mail: " + email); fechar(); toast("Enviamos para " + email + " o link para criar uma senha nova"); }
       catch(e){ $("#tsErr").textContent = "Não foi possível enviar o link: " + erroAuth(e); b.disabled = false; }
     };
   }
@@ -850,6 +858,7 @@ function abrirTrocaSenha(obrigatoria){
       await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(u.email, $("#tsAt").value));
       await u.updatePassword(n1);
       try { sessionStorage.removeItem("lamic_trocar_senha"); } catch(_){}
+      auditar("SENHA_ALTERADA", {}, obrigatoria ? "senha fraca trocada logo depois de entrar" : "pelo próprio usuário, com a senha atual");
       fechar(); toast("Senha alterada");
     } catch(e){ err(/invalid-credential|wrong-password|invalid-login/.test(e && e.code || "") ? "A senha atual está incorreta." : erroAuth(e)); b.disabled = false; }
     finally { fimCarga(); }
@@ -865,11 +874,11 @@ function telaPainel(aba){
   abaAtual = aba;
   desenharSidebar(aba);
   $("#app").innerHTML = `
-  <main class="${{configuracoes: "cfg-pagina", dashboard: "cfg-pagina", atendimento: "wrap atend"}[aba] || "wrap"}">
+  <main class="${{configuracoes: "cfg-pagina", dashboard: "cfg-pagina", perfil: "cfg-pagina", atendimento: "wrap atend"}[aba] || "wrap"}">
     <div id="conteudo"></div>
   </main>
   <div class="toast" id="toast" role="status"></div>`;
-  if (aba === "dashboard") telaDashboard(); else if (aba === "configuracoes") telaConfiguracoes(); else telaAtendimento();
+  if (aba === "dashboard") telaDashboard(); else if (aba === "configuracoes") telaConfiguracoes(); else if (aba === "perfil") telaPerfilUsuario(usuarioFb.uid, true); else telaAtendimento();
 }
 
 /* ---------- Barra lateral ---------- */
@@ -896,12 +905,15 @@ function desenharSidebar(aba){
     sbAssinatura = assinatura;
     $("#sbNav").innerHTML = `<div class="sb-rot">Painel</div>` + itens.map(([id, rot, ic]) =>
       `<button type="button" class="sb-item" data-aba="${id}" aria-label="${rot}">${ic}<span class="sb-txt">${rot}</span></button>`).join("");
-    $("#sbConta").innerHTML = `<span class="sb-av" aria-hidden="true">${esc((Array.from(nome.trim())[0] || "?").toUpperCase())}</span><span class="sb-quem"><b>${esc(nome)}</b><small>${funcao}</small></span>${ICON.seta}`;
-    $("#sbConta").setAttribute("aria-label", `Conta: ${nome}, ${funcao}`);
+    $("#sbEu").innerHTML = `<span class="sb-av" aria-hidden="true">${esc((Array.from(nome.trim())[0] || "?").toUpperCase())}</span><span class="sb-quem"><b>${esc(nome)}</b><small>${funcao}</small></span>`;
+    $("#sbEu").setAttribute("aria-label", `Meu perfil: ${nome}, ${funcao}`);
+    $("#sbEu").title = "Ver meu perfil";
+    $("#sbMais").innerHTML = ICON.seta;
   }
   document.querySelectorAll(".sb-item").forEach(b => {
     if (b.dataset.aba === aba) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
+  if (aba === "perfil") $("#sbEu").setAttribute("aria-current", "page"); else $("#sbEu").removeAttribute("aria-current");
   pintarPedidos();
 }
 
@@ -925,13 +937,13 @@ function abrirGaveta(sim){   // celular: a barra abre por cima do conteúdo
 }
 function abrirMenuConta(sim){
   const m = $("#sbMenu"), c = $("#sbConta");
-  c.setAttribute("aria-expanded", String(sim));
+  $("#sbMais").setAttribute("aria-expanded", String(sim));
   m.hidden = !sim;
   if (!sim) return;
   esconderDica();
   const r = c.getBoundingClientRect();
-  m.style.left = r.left + "px"; m.style.bottom = (innerHeight - r.top + 8) + "px"; m.style.width = r.width + "px";
-  $("#sair").focus();
+  m.style.left = r.left + "px"; m.style.bottom = (innerHeight - r.top + 8) + "px"; m.style.width = Math.max(r.width, 190) + "px";
+  $("#meuPerfil").focus();
 }
 function mostrarDica(item){
   if (!item || !sbRecolhida()) return esconderDica();
@@ -970,19 +982,25 @@ function iniciarSidebar(){
   nav.addEventListener("focusout", esconderDica);
   sb.addEventListener("scroll", () => { esconderDica(); abrirMenuConta(false); });
 
+  // A bolinha da conta e "Meu perfil" abrem o perfil de quem está logado (#perfil)
+  const irPerfil = () => { abrirMenuConta(false); abrirGaveta(false); esconderDica(); location.hash = "perfil"; };
+  $("#sbEu").onclick = irPerfil;
+  $("#meuPerfil").innerHTML = `${ICON.user} Meu perfil`;
+  $("#meuPerfil").onclick = irPerfil;
   $("#sair").innerHTML = `${ICON.sair} Sair do sistema`;
-  $("#sair").onclick = () => {
+  $("#sair").onclick = async () => {
     abrirMenuConta(false); mostrarCarga("Saindo do sistema…", false);   // fecha quando a tela de login aparecer
     history.replaceState(null, "", location.pathname + location.search);   // limpa o endereço sem redesenhar o painel
+    await registrarSaida("pelo botão Sair do sistema");
     auth.signOut();
   };
-  conta.onclick = () => abrirMenuConta(menu.hidden);
+  $("#sbMais").onclick = () => abrirMenuConta(menu.hidden);
   document.addEventListener("pointerdown", e => { if (!menu.hidden && !menu.contains(e.target) && !conta.contains(e.target)) abrirMenuConta(false); });
   menu.addEventListener("focusout", e => { if (e.relatedTarget && !menu.contains(e.relatedTarget) && !conta.contains(e.relatedTarget)) abrirMenuConta(false); });
   document.addEventListener("keydown", e => {
     if (e.key !== "Escape") return;
     esconderDica();
-    if (!menu.hidden){ abrirMenuConta(false); conta.focus(); }
+    if (!menu.hidden){ abrirMenuConta(false); $("#sbMais").focus(); }
     else abrirGaveta(false);
   });
   addEventListener("resize", () => { esconderDica(); abrirMenuConta(false); });
@@ -1130,8 +1148,8 @@ async function gerarLink(){
       </div>
       <p class="hint">Cole a mensagem no WhatsApp do paciente. Sem o token ele não abre o termo, e só assina com o CPF informado. O link vale ${CONFIG.VALIDADE_MIN} minutos, abre em um único aparelho e só pode ser assinado uma vez. Se o paciente errar ${ERROS_ENCERRAM}, o link é encerrado.</p>
       <p class="hint aviso-teste">Ao testar como paciente, não digite o token: depois de digitado, o link fica preso a este computador e o paciente não consegue mais abrir.</p></div>`;
-    $("#cpLink").onclick = async () => { await copiar(link); $("#cpLink").textContent = "Link copiado"; registrarEvento(token, "COPIADO", "só o link, por " + perfil.nome); };
-    $("#cpMsg").onclick  = async () => { await copiar(msg);  $("#cpMsg").textContent = "Mensagem copiada"; registrarEvento(token, "COPIADO", "mensagem com token, por " + perfil.nome); };
+    $("#cpLink").onclick = async () => { await copiar(link); $("#cpLink").textContent = "Link copiado"; registrarEvento(token, "COPIADO", "só o link, por " + perfil.nome); auditar("MENSAGEM_COPIADA", {token, pedido, unidade}, "só o link"); };
+    $("#cpMsg").onclick  = async () => { await copiar(msg);  $("#cpMsg").textContent = "Mensagem copiada"; registrarEvento(token, "COPIADO", "mensagem com token, por " + perfil.nome); auditar("MENSAGEM_COPIADA", {token, pedido, unidade}, "mensagem com o token"); };
     $("#pedido").value = ""; $("#cpfAss").value = "";
     if (perfil.unidade === "TODAS"){ $("#unidade").value = ""; $("#uhint").textContent = "A unidade é preenchida pelos 2 primeiros dígitos do pedido."; }
   } catch(e){ err(/permission/i.test(String(e && (e.code || e.message))) ? "O banco recusou o link. Verifique se as regras novas (regras-database.json) foram publicadas no Firebase." : "Não foi possível gerar o link: " + msgErro(e)); }
@@ -1195,7 +1213,7 @@ async function acaoTermo(e, lista, depois){
   if (!pode({copy: "copiar", ver: "rastreio", dl: "baixar"}[act])) return toast("Seu perfil não tem permissão para isso.", true);
   if (act === "copy"){
     await copiar(mensagemDo(token, p.pedido, t.senha)); toast(t.senha ? "Mensagem copiada, com link e token" : "Mensagem copiada");
-    registrarEvento(token, "COPIADO", "mensagem copiada de novo, por " + perfil.nome); return;
+    registrarEvento(token, "COPIADO", "mensagem copiada de novo, por " + perfil.nome); auditar("MENSAGEM_COPIADA", {token, pedido: p.pedido, unidade: p.unidade}, "mensagem copiada de novo"); return;
   }
   if (act === "ver") return abrirRastreio(token, depois);
   if (act === "dl"){
@@ -1247,7 +1265,7 @@ async function atualizarRastreio(){
     + secaoJanela(ICON.hist, "Rastreabilidade", `<ol class="rastro">${ev.map(x => { const [rot, cls] = ROT_RASTRO[x.tipo] || [x.tipo, ""]; return `<li class="${cls}"><time>${esc(fmtS(x.em))}</time><b>${esc(rot)}</b>${x.detalhe ? `<small>${esc(x.detalhe)}</small>` : ""}</li>`; }).join("")}</ol>
       <p class="hint rs-nota">Os passos do paciente são registrados pelo aparelho dele. O status e a assinatura são conferidos pelo banco.</p>`, `<small>${ev.length} registro${ev.length === 1 ? "" : "s"}</small>`)
     + (copia || cancela ? `<div class="jan-acoes">${copia ? `<button type="button" class="sec" id="rsCopia">${ICON.copy} Copiar a mensagem de novo</button>` : ""}${cancela ? `<button type="button" class="sec perigo" id="rsCancela">${ICON.x} Cancelar este link</button>` : ""}</div>` : "");
-  if (copia) $("#rsCopia").onclick = async () => { await copiar(mensagemDo(token, p.pedido, t.senha)); toast("Mensagem copiada, com link e token"); registrarEvento(token, "COPIADO", "mensagem copiada de novo, por " + perfil.nome); };
+  if (copia) $("#rsCopia").onclick = async () => { await copiar(mensagemDo(token, p.pedido, t.senha)); toast("Mensagem copiada, com link e token"); registrarEvento(token, "COPIADO", "mensagem copiada de novo, por " + perfil.nome); auditar("MENSAGEM_COPIADA", {token, pedido: p.pedido, unidade: p.unidade}, "mensagem copiada de novo, no rastreio"); };
   if (!cancela) return;
   $("#rsCancela").onclick = async () => {
     const b = $("#rsCancela");
@@ -1518,7 +1536,7 @@ function apagarUnidade(u){
 function cfgMeuUsuario(){
   $("#cfgCorpo").innerHTML = `<section class="card"><h2>Meu usuário</h2>
     <div class="meu-usuario"><div><b>${esc(perfil.nome)}</b><br><small>${esc(perfil.email || "")} · ${perfil.unidade === "TODAS" ? "Todas as unidades" : esc(nomeUnidade(perfil.unidade))} · ${esc(NOME_PERFIL[perfil.perfil] || perfil.perfil)}</small></div>
-    <button class="linkbtn2" id="minhaSenha">Alterar senha</button></div></section>`;
+    <div class="row"><a class="btn sec" href="#perfil">${ICON.user} Meu perfil e atividade</a><button class="linkbtn2" id="minhaSenha">Alterar senha</button></div></div></section>`;
   $("#minhaSenha").onclick = () => abrirTrocaSenha();
 }
 
@@ -1605,7 +1623,8 @@ function acessosUsuario(u){
       <div class="ua-i ${sim ? "sim" : "nao"}"><b>${sim ? "✓" : "✕"} ${todas ? "Todas as unidades" : "Unidade"}</b><span>${esc(todas ? "Links de todas as unidades" : "Links da unidade " + nomeUn(u.unidade))}</span></div></div>`;
   if (u.perfil === "ADMIN") return areas + `<p class="ua-nota">${todas ? "Administrador de Todas as unidades tem acesso a tudo: atendimento, relatórios, usuários, termos e configurações."
     : "Administrador de uma unidade tem todas as ações de termo, só da unidade dele. Usuários, termos e configurações ficam com o administrador de Todas as unidades."}</p>`;
-  const pill = s => `<span class="ua-p ${s ? "sim" : "nao"}">${s ? "✓ Pode" : "✕ Não pode"}</span>`;
+  // só o ícone: V verde (pode) ou X vermelho (não pode); o texto fica para o leitor de tela e na dica do mouse
+  const pill = s => `<span class="ua-p ${s ? "sim" : "nao"}" title="${s ? "Pode" : "Não pode"}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${s ? "M3.5 8.5l3 3 6-7" : "M4.5 4.5l7 7M11.5 4.5l-7 7"}"/></svg><span class="au-oculto">${s ? "Pode" : "Não pode"}</span></span>`;
   return areas + `<div class="ua-gs">${PERMISSOES.map(g => `<div class="ua-g"><b>${esc(g.grupo)}</b><ul>${g.itens.map(([k, rot]) => `<li><span>${esc(rot)}</span>${pill(permPerfil(u.perfil, k))}</li>`).join("")}</ul></div>`).join("")}
       <div class="ua-g"><b>Termos que pode gerar</b><p>${esc(termosDoUsuario(u))}</p></div></div>
     <p class="ua-nota">As permissões vêm do perfil ${esc(NOME_PERFIL[u.perfil] || u.perfil)} e valem para todos com esse perfil: mude em <a href="#configuracoes/usuario/permissoes">Permissões</a>. Os termos são escolhidos por pessoa, em “Editar nome e termos”.</p>`;
@@ -1860,58 +1879,283 @@ function apagarUsuario(u, depois){
     }});
 }
 
-/* ---------- Usuários · perfil e atividade (#configuracoes/usuario/perfil/{uid}) ----------
-   Como no Gestão TI: cartão com a pessoa e as abas Sobre e Atividade. As regras só deixam ler o
-   histórico em ordem de data, então a Atividade lê os eventos mais recentes do sistema e separa os da pessoa. */
-const EVENTOS_LIDOS = 3000, LIMITE_ATIVIDADE = 60;
+/* ---------- Perfil e atividade ----------
+   #perfil: o próprio perfil, para qualquer usuário (clicar na bolinha da barra lateral).
+   #configuracoes/usuario/perfil/{uid}: o administrador geral vendo o perfil de outra pessoa.
+   Como no Gestão TI: cartão com a pessoa e, na lateral, Sobre, Atividade e a senha.
+   Sobre: clicar num dado abre a edição e "Salvar alterações" grava tudo de uma vez. A própria pessoa
+   muda só o nome (as regras não deixam mais); o administrador geral muda nome, unidade, perfil,
+   status e termos de outra pessoa. Atividade: os registros da pessoa em auditoria, lidos pelo uid
+   (as regras deixam cada um ler só os próprios; o administrador geral lê os de todos). */
+const LOTE_ATIVIDADE = 500, PAGINA_ATIVIDADE = 50;
 const situacaoUsuario = u => u.apagado || u.substituido ? "Apagado" : u.ativo ? "Ativo" : "Bloqueado";
-function telaPerfilUsuario(uid){
-  let aba = "sobre", evs = null, erroEv = "", desde = null, leuUsuarios = false;
-  $("#conteudo").innerHTML = `
-    <div class="cfg-top pp-top"><a class="pp-volta" href="#configuracoes/usuario/lista" title="Voltar para Grupos" aria-label="Voltar para Grupos">${IC_U.voltar}</a>
-      <div><h1 id="ppTit">Perfil</h1><p>Perfil e atividade do usuário</p></div></div>
-    <div class="cfg"><div class="pp" id="ppCorpo"><p class="vazio">Carregando…</p></div></div>`;
+const IC_ENTRAR = svgU('<path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M10 17l5-5-5-5M15 12H3"/>');
+/* Cor e ícone de cada evento na Atividade */
+const TOM_EVENTO = {
+  LOGIN: ["ok", IC_ENTRAR], SAIU: ["neutro", ICON.sair], SENHA_ALTERADA: ["alerta", IC_U.chave],
+  LINK_GERADO: ["azul", ICON.link], MENSAGEM_COPIADA: ["azul", ICON.copy], LINK_CANCELADO: ["perigo", ICON.x],
+  PDF_BAIXADO: ["azul", ICON.dl], PLANILHA_BAIXADA: ["azul", ICON.dl],
+  USUARIO_SALVO: ["navy", ICON.user], CONFIG_SALVA: ["navy", ICON.config], TERMO_SALVO: ["navy", ICON.file]
+};
+const rotuloDia = t => {
+  const d = new Date(t).toLocaleDateString("en-CA", {timeZone: TZ}), h = hojeISO();
+  if (d === h) return "Hoje";
+  if (d === somaDias(h, -1)) return "Ontem";
+  const s = new Date(t).toLocaleDateString("pt-BR", {timeZone: TZ, weekday: "long", day: "2-digit", month: "long", year: "numeric"});
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
+const chavesTermos = t => t ? Object.keys(t).filter(k => t[k] === true).sort().join(",") : "*";
+const CAMPOS_PERFIL = [["nome", "Nome"], ["email", "E-mail"], ["unidade", "Unidade"], ["perfil", "Perfil"], ["ativo", "Status"], ["termos", "Termos que pode gerar"]];
+
+function telaPerfilUsuario(uid, proprio = false){
+  const eu = uid === usuarioFb.uid, admin = ehAdminGeral();
+  let aba = "sobre", u = null, carregou = false, erroU = "", desde = null;
+  let evs = null, erroEv = "", limite = LOTE_ATIVIDADE, acabou = false, mostrar = PAGINA_ATIVIDADE, filtroEv = "", lendo = false;
+  const abertos = new Set();   // dados abertos para editar, à espera de "Salvar alterações"
+  $("#conteudo").innerHTML = (proprio
+    ? `<div class="cfg-top pp-top"><div><h1 id="ppTit">Meu perfil</h1><p>Seus dados de acesso e tudo o que você fez no sistema</p></div></div>`
+    : `<div class="cfg-top pp-top"><a class="pp-volta" href="#configuracoes/usuario/lista" title="Voltar para Grupos" aria-label="Voltar para Grupos">${IC_U.voltar}</a>
+      <div><h1 id="ppTit">Perfil</h1><p>Perfil e atividade do usuário</p></div></div>`)
+    + `<div class="cfg"><div class="pp" id="ppCorpo"><p class="vazio">Carregando…</p></div></div>`;
   const el = $("#ppCorpo");
-  const linhas = l => `<dl class="pp-dados">${l.map(([k, v]) => `<div class="pp-linha"><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`;
-  const caixa = u => {
-    if (aba === "sobre") return `<h2 class="pp-h2">Sobre</h2><p class="pp-txt">Dados de acesso de ${esc(u.nome)} no Sistema de Termos.</p>`
-      + linhas([["E-mail", u.email], ["Unidade", nomeUn(u.unidade)], ["Perfil", NOME_PERFIL[u.perfil] || u.perfil], ["Status", situacaoUsuario(u)], ["Termos que pode gerar", termosDoUsuario(u)], ["Cadastro", desde ? fmt(desde) : "—"]]);
-    if (erroEv) return `<h2 class="pp-h2">Atividade</h2><p class="vazio erro">${esc(erroEv)}</p>`;
-    if (!evs) return `<h2 class="pp-h2">Atividade</h2><p class="vazio">Carregando…</p>`;
-    const meus = evs.filter(x => x.uid === uid), conta = ev => meus.filter(x => x.evento === ev).length, login = meus.find(x => x.evento === "LOGIN");
-    const nums = [["Último acesso", login ? fmt(login.em) : "—"], ["Links gerados", num(conta("LINK_GERADO"))], ["Links cancelados", num(conta("LINK_CANCELADO"))], ["PDFs baixados", num(conta("PDF_BAIXADO"))]];
-    return `<h2 class="pp-h2">Atividade</h2>
-      <div class="pp-nums">${nums.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join("")}</div>
-      ${!meus.length ? '<p class="vazio">Nenhuma atividade nos eventos mais recentes do sistema.</p>' : `<ul class="pp-ativ">${meus.slice(0, LIMITE_ATIVIDADE).map(x => {
-        const extra = [x.pedido ? "Pedido " + x.pedido : "", x.unidade ? nomeUnidade(x.unidade) : "", x.detalhe || ""].filter(Boolean).join(" · ");
-        return `<li><span class="pp-ic ev-${esc(String(x.evento || "").toLowerCase())}" aria-hidden="true">${IC_U.raio}</span><div><b>${esc(ROT_EVENTO[x.evento] || x.evento)}</b>${extra ? `<small>${esc(extra)}</small>` : ""}</div><time>${esc(fmt(x.em))}</time></li>`; }).join("")}</ul>`}
-      <p class="hint">Conta os ${num(EVENTOS_LIDOS)} eventos mais recentes do sistema e mostra até ${LIMITE_ATIVIDADE}. O histórico completo fica em Dados → Histórico de eventos.</p>`;
+  const morto = () => !!(u.apagado || u.substituido);
+  const podeEditar = c => !!u && !morto() && (eu ? c === "nome" : admin && ["nome", "unidade", "perfil", "ativo", "termos"].includes(c));
+  const podeSenha = () => !!u && !morto() && (eu || admin);
+  const valor = c => c === "nome" ? u.nome : c === "email" ? u.email : c === "unidade" ? nomeUn(u.unidade)
+    : c === "perfil" ? (NOME_PERFIL[u.perfil] || u.perfil) : c === "ativo" ? situacaoUsuario(u) : termosDoUsuario(u);
+
+  /* ----- Sobre ----- */
+  const linha = (c, rot) => {
+    const v = valor(c);
+    const dd = podeEditar(c) ? `<button type="button" class="pp-valor livre" data-campo="${c}" title="Clique para editar" aria-label="${esc(rot)}: ${esc(v)}. Clique para editar"><span>${esc(v)}</span>${ICON.lapis}</button>` : esc(v);
+    return `<div class="pp-linha" id="ppL-${c}"><dt>${rot}</dt><dd>${dd}</dd></div>`;
   };
-  const pintar = erro => {
-    if (!el.isConnected || !leuUsuarios) return;
-    if (erro) return el.innerHTML = `<p class="vazio erro">${esc(erro)}</p>`;
-    const u = todosUsuarios.find(x => x.uid === uid);
-    if (!u){ $("#ppTit").textContent = "Perfil"; return el.innerHTML = '<p class="vazio">Usuário não encontrado. <a href="#configuracoes/usuario/lista">Voltar para Grupos</a></p>'; }
-    if (desde === null){ desde = u.criadoEm || 0; if (!desde) db.ref("cadastros/" + uid + "/em").once("value").then(s => { desde = s.val() || 0; if (desde) pintar(""); }).catch(() => {}); }
-    const p = esc(String(u.perfil).toLowerCase()), naLista = listaUsuarios.some(x => x.uid === uid);
-    $("#ppTit").textContent = u.nome + (uid === usuarioFb.uid ? " (você)" : "");
-    el.innerHTML = `<section class="pp-card">
-        <span class="pp-av ${p}" aria-hidden="true">${esc(iniciais(u.nome))}</span>
-        <div class="pp-quem"><b class="pp-nome">${esc(u.nome)}</b><span class="pp-mail">${esc(u.email)}</span>
-          <dl class="pp-stats"><div><dt>Membro desde</dt><dd>${esc(soData(desde))}</dd></div><div><dt>Unidade</dt><dd>${esc(nomeUn(u.unidade))}</dd></div>
-            <div><dt>Perfil</dt><dd>${esc(NOME_PERFIL[u.perfil] || u.perfil)}</dd></div><div><dt>Status</dt><dd>${esc(situacaoUsuario(u))}</dd></div></dl></div>
-        ${naLista ? `<button type="button" class="sec pp-acoes" id="ppAcoes">${ICON.user} Acessos e ações</button>` : ""}</section>
+  const caixaSobre = () => {
+    const txt = morto() ? "Usuário apagado: os dados ficam só para consulta."
+      : eu ? `Clique no seu nome para editar e depois em “Salvar alterações”. Unidade, perfil, status e termos só ${admin ? "outro administrador" : "o administrador"} muda.`
+      : "Clique num dado para editar e depois em “Salvar alterações”. O e-mail de login não muda.";
+    const senha = podeSenha() ? `<button type="button" class="sec pp-senha" data-senha>${IC_U.chave} ${eu ? "Alterar senha" : "Redefinir senha"}</button>
+      <small>${eu ? "Informe a senha atual e a nova." : "Envia para o e-mail da pessoa o link para criar uma senha nova (vale 1 hora)."}</small>` : "—";
+    return `<h2 class="pp-h2">Sobre</h2><p class="pp-txt">${txt}</p>
+      <dl class="pp-dados">${CAMPOS_PERFIL.map(([c, r]) => linha(c, r)).join("")}
+        <div class="pp-linha"><dt>Cadastro</dt><dd>${esc(desde ? fmt(desde) : "—")}</dd></div>
+        <div class="pp-linha pp-l-senha"><dt>Senha</dt><dd>${senha}</dd></div></dl>
+      <div class="pp-salvar" id="ppSalvar" hidden><span>${ICON.alert} Alterações não salvas</span>
+        <div class="pp-salvar-bts"><button type="button" class="sec" id="ppDesc">Descartar</button><button type="button" id="ppOk">${ICON.ok} Salvar alterações</button></div></div>
+      <div class="err" id="ppErr" role="alert"></div>`;
+  };
+  const editor = c => {
+    if (c === "nome") return `<input id="ppE-nome" maxlength="80" autocomplete="off" aria-label="Nome" value="${esc(u.nome)}">`;
+    if (c === "unidade"){
+      const falta = u.unidade !== "TODAS" && !UNIDADES.some(x => x[0] === u.unidade);
+      return `<select id="ppE-unidade" aria-label="Unidade"><option value="TODAS">Todas as unidades</option>${UNIDADES.map(x => `<option value="${esc(x[0])}">${esc(x[0])} – ${esc(x[1])}</option>`).join("")}${falta ? `<option value="${esc(u.unidade)}">${esc(u.unidade)} (unidade apagada)</option>` : ""}</select>`;
+    }
+    if (c === "perfil") return `<select id="ppE-perfil" aria-label="Perfil">${Object.entries(NOME_PERFIL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>`;
+    if (c === "ativo") return `<select id="ppE-ativo" aria-label="Status"><option value="1">Ativo</option><option value="0">Bloqueado</option></select>`;
+    const modelos = todosModelos().filter(m => !m.removido);
+    return `<div class="pp-termos">${linhaChave("Todos os termos", "Inclui os termos cadastrados depois.", interruptor('id="ppE-todos"', !u.termos, "Todos os termos"))}
+      <ul class="fu-termos" id="ppE-lista">${modelos.map(m => `<li><label class="chk"><input type="checkbox" value="${esc(familiaDe(m))}" ${u.termos && u.termos[familiaDe(m)] ? "checked" : ""}><span>${esc(m.nome)}${m.ativo ? "" : " <small>(inativo)</small>"}</span></label></li>`).join("") || '<li class="vazio">Nenhum termo cadastrado.</li>'}</ul></div>`;
+  };
+  const abrir = c => {
+    if (!podeEditar(c) || abertos.has(c)) return;
+    const l = $("#ppL-" + c, el); if (!l) return;
+    abertos.add(c);
+    const dd = $("dd", l); dd.innerHTML = editor(c); l.classList.add("editando");
+    if (c === "unidade") $("#ppE-unidade").value = u.unidade;
+    if (c === "perfil") $("#ppE-perfil").value = u.perfil;
+    if (c === "ativo") $("#ppE-ativo").value = u.ativo === true ? "1" : "0";
+    if (c === "termos"){ const t = () => { $("#ppE-lista").hidden = $("#ppE-todos").checked; }; t(); $("#ppE-todos").onchange = t; }
+    $("#ppSalvar").hidden = false;
+    const f = dd.querySelector("input:not([type=checkbox]),select") || dd.querySelector("input");
+    if (f){ f.focus(); if (c === "nome") f.select(); }
+  };
+  const fecharEdicao = () => { abertos.clear(); pintarBox(true); };
+  /* Só o que mudou de verdade vai para o banco e para o histórico */
+  const coletar = () => {
+    const muda = {}, partes = [];
+    if (abertos.has("nome")){
+      const v = $("#ppE-nome").value.trim().slice(0, 80);
+      if (!v) throw "Informe o nome.";
+      if (v !== u.nome){ muda.nome = v; partes.push(`nome: ${u.nome} → ${v}`); }
+    }
+    if (abertos.has("unidade")){ const v = $("#ppE-unidade").value; if (v !== u.unidade){ muda.unidade = v; partes.push(`unidade: ${nomeUn(u.unidade)} → ${nomeUn(v)}`); } }
+    if (abertos.has("perfil")){ const v = $("#ppE-perfil").value; if (v !== u.perfil){ muda.perfil = v; partes.push(`perfil: ${NOME_PERFIL[u.perfil] || u.perfil} → ${NOME_PERFIL[v] || v}`); } }
+    if (abertos.has("ativo")){ const v = $("#ppE-ativo").value === "1"; if (v !== (u.ativo === true)){ muda.ativo = v; partes.push(v ? "desbloqueado" : "bloqueado"); } }
+    if (abertos.has("termos")){
+      let t = null;
+      if (!$("#ppE-todos").checked){
+        const l = [...el.querySelectorAll("#ppE-lista input:checked")].map(x => x.value);
+        if (!l.length) throw "Escolha pelo menos um termo ou ligue “Todos os termos”.";
+        t = Object.fromEntries(l.map(k => [k, true]));
+      }
+      if (chavesTermos(t) !== chavesTermos(u.termos || null)){ muda.termos = t; partes.push("termos: " + (t ? Object.keys(t).join(", ") : "todos")); }
+    }
+    return {muda, partes};
+  };
+  const salvar = async () => {
+    const err = m => { const e = $("#ppErr", el); if (e) e.textContent = m; };
+    let r; try { r = coletar(); } catch(m){ return err(String(m)); }
+    err("");
+    const {muda, partes} = r;
+    if (!partes.length){ fecharEdicao(); return toast("Nada foi alterado"); }
+    const gravar = async () => {
+      // a própria pessoa grava só o nome (as regras não deixam mudar o resto do próprio usuário)
+      if (eu) await db.ref("usuarios/" + uid + "/nome").set(muda.nome);
+      else await db.ref("usuarios/" + uid).update(muda);
+      Object.assign(u, muda); if (muda.termos === null) delete u.termos;
+      if (eu){ perfil.nome = muda.nome; desenharSidebar(abaAtual); }
+      auditar("USUARIO_SALVO", {}, `${u.email} · ${partes.join(" · ")}${eu ? " (pelo próprio usuário)" : ""}`);
+      toast(eu ? "Seu perfil foi atualizado" : "Usuário " + u.nome + " atualizado");
+      fecharEdicao(); pintarCard();
+    };
+    // dar ou tirar o perfil Administrador e bloquear pedem confirmação, como na janela do usuário
+    const mudaAdmin = !!muda.perfil && (muda.perfil === "ADMIN" || u.perfil === "ADMIN"), bloqueia = muda.ativo === false;
+    if (mudaAdmin || bloqueia){
+      const avisos = [];
+      if (mudaAdmin) avisos.push(muda.perfil === "ADMIN"
+        ? ((muda.unidade || u.unidade) === "TODAS" ? "Com Todas as unidades, a pessoa passa a poder tudo, inclusive cuidar de usuários, termos e configurações." : "A pessoa passa a ter todas as ações de termo da unidade dela.")
+        : `A pessoa passa a ter só o que o perfil ${NOME_PERFIL[muda.perfil]} permite em Permissões.`);
+      if (bloqueia) avisos.push("A pessoa perde o acesso ao painel na hora, até ser desbloqueada. O cadastro e o que ela fez continuam guardados.");
+      return confirmar({titulo: "Salvar alterações", sub: `${u.nome} · ${u.email}`, icone: bloqueia ? IC_U.bloq : ICON.user, classeOk: bloqueia ? "perigo-f" : "",
+        botao: "Salvar alterações", texto: avisos.join(" "), acao: async () => { await gravar(); return true; }});
+    }
+    const b = $("#ppOk", el); if (b) b.disabled = true;
+    try { await comCarga("Salvando…", gravar); }
+    catch(e){ err("Não foi possível salvar: " + msgErro(e)); }
+    if (b && b.isConnected) b.disabled = false;
+  };
+  /* Senha: a própria pessoa troca informando a atual; o administrador manda o link para o e-mail da pessoa */
+  const acaoSenha = async b => {
+    if (!podeSenha()) return;
+    if (eu) return abrirTrocaSenha();
+    if (b.disabled) return;
+    b.disabled = true;
+    try {
+      await comCarga("Enviando o link…", () => enviarLinkSenha(u.email));
+      auditar("USUARIO_SALVO", {}, "link de senha nova enviado: " + u.email);
+      toast("Link de senha nova enviado para " + u.email);
+    } catch(e){ toast("Não foi possível enviar o link: " + erroAuth(e), true); }
+    if (b.isConnected) b.disabled = false;
+  };
+
+  /* ----- Atividade ----- */
+  const itemAtividade = x => {
+    const [tom, ic] = TOM_EVENTO[x.evento] || ["navy", IC_U.raio], em = Number(x.em) || 0;
+    const extra = [x.pedido ? "Pedido " + x.pedido : "", x.unidade ? nomeUnidade(x.unidade) : "", x.detalhe || ""].filter(Boolean).join(" · ");
+    return `<li><span class="pp-ic t-${tom}" aria-hidden="true">${ic}</span><div><b>${esc(ROT_EVENTO[x.evento] || x.evento)}</b>${extra ? `<small>${esc(extra)}</small>` : ""}</div>${em ? `<time datetime="${new Date(em).toISOString()}" title="${esc(fmt(em))}">${esc(fmtHora(em))}</time>` : ""}</li>`;
+  };
+  const caixaAtiv = () => {
+    const cab = `<div class="pp-cab"><h2 class="pp-h2">Atividade</h2><button type="button" class="ic" id="ppAtual" title="Atualizar" aria-label="Atualizar a atividade"${lendo ? " disabled" : ""}>${ICON.ref}</button></div>`;
+    if (erroEv) return cab + `<p class="vazio erro">${esc(erroEv)}</p>`;
+    if (!evs) return cab + '<p class="vazio">Carregando…</p>';
+    const conta = ev => evs.filter(x => x.evento === ev).length, login = evs.find(x => x.evento === "LOGIN");
+    const nums = [["Último acesso", login ? fmt(login.em) : "—"], ["Links gerados", num(conta("LINK_GERADO"))], ["Links cancelados", num(conta("LINK_CANCELADO"))],
+      ["PDFs baixados", num(conta("PDF_BAIXADO"))], ["Registros", num(evs.length) + (acabou ? "" : "+")]];
+    const tipos = Object.keys(ROT_EVENTO).filter(k => conta(k));
+    if (filtroEv && !tipos.includes(filtroEv)) filtroEv = "";
+    const l = filtroEv ? evs.filter(x => x.evento === filtroEv) : evs, vis = l.slice(0, mostrar);
+    let dia = "", lista = "";
+    vis.forEach(x => {
+      const d = rotuloDia(Number(x.em) || 0);
+      if (d !== dia){ if (dia) lista += "</ul>"; dia = d; lista += `<h3 class="pp-dia">${esc(d)}</h3><ul class="pp-ativ">`; }
+      lista += itemAtividade(x);
+    });
+    if (dia) lista += "</ul>";
+    const mais = l.length > mostrar ? `<button type="button" class="sec pp-mais" id="ppMais">Mostrar mais ${num(Math.min(PAGINA_ATIVIDADE, l.length - mostrar))}</button>`
+      : !acabou ? `<button type="button" class="sec pp-mais" id="ppAntigos"${lendo ? " disabled" : ""}>${lendo ? "Carregando…" : "Carregar registros mais antigos"}</button>` : "";
+    return cab + `<div class="pp-nums">${nums.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join("")}</div>
+      <div class="pp-filtro"><select id="ppEv" aria-label="Filtrar por evento"><option value="">Todos os eventos (${num(evs.length)})</option>${tipos.map(k => `<option value="${k}"${k === filtroEv ? " selected" : ""}>${esc(ROT_EVENTO[k])} (${num(conta(k))})</option>`).join("")}</select>
+        <small>${l.length > vis.length ? `Mostrando ${num(vis.length)} de ${num(l.length)}` : ""}</small></div>
+      ${l.length ? lista : `<p class="vazio">${evs.length ? "Nenhum registro deste evento." : eu ? "Nenhuma atividade registrada ainda." : "Nenhuma atividade registrada para esta pessoa."}</p>`}
+      ${mais}
+      <p class="hint">${eu ? "Tudo o que você faz" : "Tudo o que a pessoa faz"} no sistema fica registrado aqui: entrar e sair, links gerados, mensagens copiadas, cancelamentos, PDFs e planilhas baixados, troca de senha e alterações de cadastro. Os registros não podem ser alterados nem apagados.${acabou ? "" : ` Os números contam os ${num(evs.length)} registros mais recentes.`}</p>`;
+  };
+  /* Os registros da pessoa, do mais novo para o mais antigo. O filtro pelo uid se repete aqui, por garantia. */
+  const lerAtividade = () => {
+    if (lendo) return;
+    lendo = true; if (aba === "ativ") pintarBox();
+    db.ref("auditoria").orderByChild("uid").equalTo(uid).limitToLast(limite).once("value").then(s => {
+      const l = []; s.forEach(c => { const v = c.val(); if (v && v.uid === uid) l.push(v); });
+      evs = l.sort((a, b) => (b.em || 0) - (a.em || 0)); acabou = l.length < limite; erroEv = "";
+    }).catch(e => { erroEv = msgErro(e); }).then(() => { lendo = false; if (aba === "ativ") pintarBox(); });
+  };
+
+  /* ----- Desenho ----- */
+  const pintarCard = () => {
+    const c = $("#ppCard", el); if (!c) return;
+    const p = esc(String(u.perfil).toLowerCase()), acoes = admin && !eu && listaUsuarios.some(x => x.uid === uid);
+    $("#ppTit").textContent = proprio ? "Meu perfil" : u.nome + (eu ? " (você)" : "");
+    c.innerHTML = `<span class="pp-av ${p}" aria-hidden="true">${esc(iniciais(u.nome))}</span>
+      <div class="pp-quem"><b class="pp-nome">${esc(u.nome)}</b><span class="pp-mail">${esc(u.email)}</span>
+        <dl class="pp-stats"><div><dt>Membro desde</dt><dd>${esc(soData(desde))}</dd></div><div><dt>Unidade</dt><dd>${esc(nomeUn(u.unidade))}</dd></div>
+          <div><dt>Perfil</dt><dd>${esc(NOME_PERFIL[u.perfil] || u.perfil)}</dd></div><div><dt>Status</dt><dd>${esc(situacaoUsuario(u))}</dd></div></dl></div>
+      ${acoes ? `<button type="button" class="sec pp-acoes" id="ppAcoes">${ICON.user} Acessos e ações</button>` : ""}`;
+    if ($("#ppAcoes", c)) $("#ppAcoes", c).onclick = () => abrirUsuario(uid);
+    const s = $("#ppSenha", el); if (s) s.hidden = !podeSenha();
+  };
+  // com dados abertos para editar, a caixa Sobre não é redesenhada (o que foi digitado fica)
+  const pintarBox = (forcar = false) => {
+    const box = $("#ppBox", el); if (!box || !u) return;
+    if (aba === "sobre" && abertos.size && !forcar) return;
+    box.innerHTML = aba === "sobre" ? caixaSobre() : caixaAtiv();
+  };
+  const montar = () => {
+    el.innerHTML = `<section class="pp-card" id="ppCard"></section>
       <div class="pp-meio"><nav class="pp-nav" aria-label="Perfil">
-          <button type="button" data-aba="sobre" aria-pressed="${aba === "sobre"}">${IC_U.sobre}<span>Sobre</span></button>
-          <button type="button" data-aba="ativ" aria-pressed="${aba === "ativ"}">${IC_U.ativ}<span>Atividade</span></button></nav>
-        <section class="pp-box" id="ppBox">${caixa(u)}</section></div>`;
-    if ($("#ppAcoes")) $("#ppAcoes").onclick = () => abrirUsuario(uid);
-    $(".pp-nav", el).onclick = e => { const b = e.target.closest("[data-aba]"); if (b && b.dataset.aba !== aba){ aba = b.dataset.aba; pintar(""); $(`[data-aba="${aba}"]`, el).focus(); } };
+          <button type="button" data-aba="sobre" aria-pressed="true">${IC_U.sobre}<span>Sobre</span></button>
+          <button type="button" data-aba="ativ" aria-pressed="false">${IC_U.ativ}<span>Atividade</span></button>
+          <button type="button" class="pp-nav-senha" id="ppSenha" title="${eu ? "Troque a sua senha informando a senha atual" : "Manda para o e-mail da pessoa o link para criar uma senha nova (vale 1 hora)"}">${IC_U.chave}<span>${eu ? "Alterar senha" : "Redefinir senha"}</span></button></nav>
+        <section class="pp-box" id="ppBox"></section></div>`;
+    $(".pp-nav", el).onclick = e => {
+      const b = e.target.closest("button"); if (!b) return;
+      if (b.id === "ppSenha") return acaoSenha(b);
+      const a = b.dataset.aba; if (!a || a === aba) return;
+      if (abertos.size){ toast("Salve ou descarte as alterações antes de trocar de aba.", true); const ok = $("#ppOk", el); if (ok) ok.focus(); return; }
+      aba = a;
+      el.querySelectorAll(".pp-nav [data-aba]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.aba === aba)));
+      pintarBox(true);
+      if (aba === "ativ" && !evs && !lendo) lerAtividade();
+    };
+    const box = $("#ppBox", el);
+    box.onclick = e => {
+      const v = e.target.closest(".pp-valor[data-campo]"); if (v) return abrir(v.dataset.campo);
+      const t = e.target.closest("button"); if (!t || t.disabled) return;
+      if (t.id === "ppDesc") return fecharEdicao();
+      if (t.id === "ppOk") return salvar();
+      if (t.hasAttribute("data-senha")) return acaoSenha(t);
+      if (t.id === "ppMais"){ mostrar += PAGINA_ATIVIDADE; pintarBox(); const n = $("#ppMais", el) || $("#ppAntigos", el); if (n) n.focus(); return; }
+      if (t.id === "ppAntigos"){ limite += LOTE_ATIVIDADE; mostrar += PAGINA_ATIVIDADE; return lerAtividade(); }
+      if (t.id === "ppAtual") return lerAtividade();
+    };
+    box.onchange = e => { if (e.target.id === "ppEv"){ filtroEv = e.target.value; mostrar = PAGINA_ATIVIDADE; pintarBox(); $("#ppEv", el).focus(); } };
+    box.onkeydown = e => {
+      if (aba !== "sobre" || !abertos.size) return;
+      if (e.key === "Enter" && e.target.matches("input:not([type=checkbox])")){ e.preventDefault(); salvar(); }
+      else if (e.key === "Escape"){ e.stopPropagation(); fecharEdicao(); }
+    };
   };
-  ouvirUsuarios(erro => { leuUsuarios = true; pintar(erro); });
-  db.ref("auditoria").orderByChild("em").limitToLast(EVENTOS_LIDOS).once("value").then(s => {
-    const l = []; s.forEach(c => { l.push(c.val()); }); evs = l.sort((a, b) => b.em - a.em);
-  }).catch(e => { erroEv = msgErro(e); }).then(() => pintar(""));
+  const pintar = () => {
+    if (!el.isConnected || !carregou) return;
+    if (erroU) return el.innerHTML = `<p class="vazio erro">${esc(erroU)}</p>`;
+    if (!u){
+      $("#ppTit").textContent = proprio ? "Meu perfil" : "Perfil";
+      return el.innerHTML = proprio ? '<p class="vazio">Não foi possível carregar o seu perfil.</p>' : '<p class="vazio">Usuário não encontrado. <a href="#configuracoes/usuario/lista">Voltar para Grupos</a></p>';
+    }
+    if (desde === null){
+      desde = u.criadoEm || 0;
+      if (!desde && admin) db.ref("cadastros/" + uid + "/em").once("value").then(s => { desde = s.val() || 0; if (desde){ pintarCard(); pintarBox(); } }).catch(() => {});
+    }
+    if (!$("#ppCard", el)) montar();
+    pintarCard(); pintarBox();
+  };
+  // o administrador geral lê todos os usuários; os outros, só o próprio registro (as regras são assim)
+  if (admin) ouvirUsuarios(erro => { carregou = true; erroU = erro || ""; u = todosUsuarios.find(x => x.uid === uid) || null; pintar(); });
+  else {
+    const ref = db.ref("usuarios/" + uid);
+    const cb = ref.on("value", s => { carregou = true; erroU = ""; const v = s.val(); u = v ? Object.assign({uid}, v) : null; pintar(); },
+      e => { carregou = true; erroU = msgErro(e); pintar(); });
+    desligar.push(() => ref.off("value", cb));
+  }
 }
 
 /* Permissões por perfil: o administrador tem todas; supervisora e atendente são ligadas aqui */
@@ -2239,13 +2483,17 @@ function cfgDados(){
   ["#xst", "#xun", "#xmod"].forEach(s => { if ($(s)) $(s).onchange = desenhar; });
   $("#xbusca").oninput = desenhar;
   $("#xnums").onclick = e => { const c = e.target.closest("[data-st]"); if (!c) return; $("#xst").value = c.dataset.st; desenhar(); };
-  if ($("#xcsv")) $("#xcsv").onclick = () => baixarCsv(`Termos ${$("#xde").value} a ${$("#xate").value}.csv`,
-    ["Documento", "Pedido", "Termo", "Unidade", "Status", "Gerado em", "Gerado por", "Aberto em", "Expira em", "Assinado em", "Cancelado em", "Cancelado por"],
-    filtrados().map(t => { const p = t.publico, c = t.cancelamento || {}; return [p.id, p.pedido, nomeModelo(p.modelo), nomeUnidade(p.unidade), statusReal(p), fmt(p.criadoEm), t.criadoPor ? t.criadoPor.nome : "", fmt(t.abertoEm), fmt(p.expiraEm), fmt(p.assinadoEm), fmt(c.em), c.nome || ""]; }));
+  if ($("#xcsv")) $("#xcsv").onclick = () => {
+    const nome = `Termos ${$("#xde").value} a ${$("#xate").value}.csv`, l = filtrados();
+    baixarCsv(nome,
+      ["Documento", "Pedido", "Termo", "Unidade", "Status", "Gerado em", "Gerado por", "Aberto em", "Expira em", "Assinado em", "Cancelado em", "Cancelado por"],
+      l.map(t => { const p = t.publico, c = t.cancelamento || {}; return [p.id, p.pedido, nomeModelo(p.modelo), nomeUnidade(p.unidade), statusReal(p), fmt(p.criadoEm), t.criadoPor ? t.criadoPor.nome : "", fmt(t.abertoEm), fmt(p.expiraEm), fmt(p.assinadoEm), fmt(c.em), c.nome || ""]; }));
+    auditar("PLANILHA_BAIXADA", {}, `${nome} · ${l.length} ${l.length === 1 ? "linha" : "linhas"}`);   // fica na atividade de quem baixou
+  };
   el.onclick = e => acaoTermo(e, regs, carregar);
   carregar();
 }
-const ROT_EVENTO = {LOGIN: "Entrou no sistema", LINK_GERADO: "Link gerado", LINK_ABERTO: "Link aberto pelo paciente", ASSINADO: "Termo assinado", LINK_CANCELADO: "Link cancelado", PDF_BAIXADO: "PDF baixado", USUARIO_SALVO: "Usuário alterado", CONFIG_SALVA: "Configuração alterada", TERMO_SALVO: "Cadastro de termo"};
+const ROT_EVENTO = {LOGIN: "Entrou no sistema", SAIU: "Saiu do sistema", LINK_GERADO: "Link gerado", MENSAGEM_COPIADA: "Mensagem copiada", LINK_ABERTO: "Link aberto pelo paciente", ASSINADO: "Termo assinado", LINK_CANCELADO: "Link cancelado", PDF_BAIXADO: "PDF baixado", PLANILHA_BAIXADA: "Planilha baixada", SENHA_ALTERADA: "Senha alterada", USUARIO_SALVO: "Usuário alterado", CONFIG_SALVA: "Configuração alterada", TERMO_SALVO: "Cadastro de termo"};
 function cfgHistorico(){
   $("#cfgCorpo").innerHTML = `<div class="filtros">${camposPeriodo()}<select id="xev" aria-label="Evento"><option value="">Todos os eventos</option>${Object.entries(ROT_EVENTO).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
     <section class="card"><div id="xlista"><p class="vazio">Carregando…</p></div></section>`;
