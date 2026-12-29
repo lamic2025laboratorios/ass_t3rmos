@@ -556,7 +556,7 @@ button.linha-txt.ul-abre{display:block;padding:2px 4px;margin:-2px -4px;border:0
 button.ul-abre:hover{background:none}
 button.ul-abre:hover>b{color:var(--blue);text-decoration:underline}
 button.ul-abre:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
-/* Unidades: quantas colaboradoras; abre a equipe da unidade */
+/* Unidades: quantos colaboradores; abre a equipe da unidade */
 button.un-equipe{flex:none;display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid #e3e6ef;border-radius:999px;background:#F5F7FC;color:var(--navy);font-size:12.5px;font-weight:600}
 button.un-equipe:hover{border-color:#B9C4EA;background:var(--light)}
 button.un-equipe .svg{width:15px;height:15px}

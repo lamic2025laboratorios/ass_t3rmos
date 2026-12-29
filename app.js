@@ -8,7 +8,7 @@ let usuarioFb = null, perfil = null, authPronto = false, msgLogin = "";
 let okLogin = false, emailLogin = "";   // aviso verde (senha nova, e-mail confirmado) e e-mail já preenchido no login
 const ehAdmin = () => perfil && perfil.perfil === "ADMIN";
 const ehAdminGeral = () => ehAdmin() && perfil.unidade === "TODAS";
-const NOME_PERFIL = {ADMIN: "Administrador", SUPERVISORA: "Supervisora", ATENDENTE: "Atendente"};
+const NOME_PERFIL = {ADMIN: "Administrador", SUPERVISORA: "Supervisora", ATENDENTE: "Colaborador"};
 
 /* Permissões por perfil (Configurações → Usuários → Permissões), gravadas em config/permissoes.
    O administrador tem todas. [chave, rótulo, explicação, conferida também pelas regras do banco] */
@@ -717,7 +717,7 @@ async function situacaoDoCadastro(uid){
 /* Primeiro acesso: só aparece enquanto o sistema não tem nenhum usuário. Cria o administrador geral. */
 function telaPrimeiroAcesso(){
   telaEntrada(`<h1 class="au-tit">Configuração <span>inicial</span></h1>
-  <p class="au-sub">O sistema ainda não tem usuários. Crie agora o <b>administrador</b>: ele vê todas as unidades, o Dashboard e cadastra as atendentes. Esta tela não aparece mais depois disso.</p>
+  <p class="au-sub">O sistema ainda não tem usuários. Crie agora o <b>administrador</b>: ele vê todas as unidades, o Dashboard e cadastra os colaboradores. Esta tela não aparece mais depois disso.</p>
   <div class="au-form">
     ${campoAu("pnome", "Seu nome", "user", 'autocomplete="name" placeholder="Ex.: Felipe Santana (TI)"')}
     ${campoAu("pemail", "E-mail", "mail", 'type="email" autocomplete="username" autocapitalize="none" spellcheck="false" inputmode="email" placeholder="Seu e-mail"')}
@@ -890,7 +890,7 @@ function desenharSidebar(aba){
   const itens = [["atendimento", "Atendimento", ICON.file]];
   if (pode("dashboard")) itens.push(["dashboard", "Dashboard", ICON.chart]);
   itens.push(["configuracoes", "Configurações", ICON.config]);
-  const funcao = NOME_PERFIL[perfil.perfil] || "Atendente", nome = String(perfil.nome || perfil.email || "");
+  const funcao = NOME_PERFIL[perfil.perfil] || "Colaborador", nome = String(perfil.nome || perfil.email || "");
   const assinatura = JSON.stringify([itens.map(i => i[0]), nome, funcao]);
   if (assinatura !== sbAssinatura){   // só redesenha se mudar o usuário, para não perder o foco do teclado
     sbAssinatura = assinatura;
@@ -1379,7 +1379,7 @@ function abasConfig(){
   if (geral) l.push({id: "gerais", nome: "Gerais", sub: "O que vale para todas as solicitações.", dica: "Pedido e unidades.",
     subs: [["solicitacao", "Solicitação", cfgSolicitacao], ["unidades", "Unidades", cfgUnidades]]});
   if (geral) l.push({id: "usuario", nome: "Usuários", sub: "Quem acessa o sistema e o que cada perfil pode fazer.", dica: "Acessos, senhas e permissões.",
-    subs: [["lista", "Usuários", cfgUsuarios], ["gerenciar", "Gerenciar", cfgGerenciar], ["permissoes", "Permissões", cfgPermissoes]]});
+    subs: [["lista", "Grupos", cfgUsuarios], ["gerenciar", "Gerenciar", cfgGerenciar], ["permissoes", "Permissões", cfgPermissoes]]});
   else l.push({id: "usuario", nome: "Usuário", sub: "Seus dados de acesso.", dica: "Sua senha.", subs: [["meu", "Meu usuário", cfgMeuUsuario]]});
   if (geral) l.push({id: "termos", nome: "Termos", sub: "Os PDFs que podem ser escolhidos no Atendimento.", dica: "Cadastro dos termos em PDF.",
     subs: [["cadastrados", "Cadastrados", cfgTermos], ["novo", "Novo termo", cfgNovoTermo]]});
@@ -1415,7 +1415,7 @@ async function salvarConfig(gravar, ok, detalhe, evento = "CONFIG_SALVA", carreg
 function cfgSolicitacao(){
   $("#cfgCorpo").innerHTML = `<section class="card"><h2>Solicitação</h2>
     <p class="hint">Ligue ou desligue o que é exigido para gerar o link no Atendimento.</p>
-    <div class="linhas">${linhaChave("Exigir o número do pedido", "Desligado, a atendente pode gerar o link sem informar o pedido.", interruptor('id="cPedido"', pedidoObrigatorio(), "Exigir o número do pedido"))}</div></section>`;
+    <div class="linhas">${linhaChave("Exigir o número do pedido", "Desligado, o colaborador pode gerar o link sem informar o pedido.", interruptor('id="cPedido"', pedidoObrigatorio(), "Exigir o número do pedido"))}</div></section>`;
   $("#cPedido").onchange = async e => {
     const v = e.target.checked;
     if (!await salvarConfig(() => db.ref("config/geral/pedidoObrigatorio").set(v), v ? "Pedido agora é obrigatório" : "Pedido agora é opcional", "pedido obrigatório = " + v)) e.target.checked = !v;
@@ -1431,7 +1431,7 @@ function cfgUnidades(){
     <p class="hint">O código são os 2 primeiros dígitos do número do pedido. Unidade desativada não aparece no Atendimento.</p>
     <div id="cfgUnidades"></div></section>`;
   desenharUnidades();
-  ouvirUsuarios(() => desenharUnidades());   // quantas colaboradoras em cada unidade
+  ouvirUsuarios(() => desenharUnidades());   // quantos colaboradores em cada unidade
   $("#unNova").onclick = () => formUnidade(null);
   $("#cfgUnidades").onclick = e => {
     const b = e.target.closest("[data-act]"); if (!b) return;
@@ -1496,7 +1496,7 @@ function abrirEquipe(un){
     if (!j.d.isConnected) return;
     const l = listaUsuarios.filter(x => x.unidade === un[0]), todas = listaUsuarios.filter(x => x.unidade === "TODAS" && x.ativo).length;
     j.subtitulo(`Unidade ${un[0]} · ${nPessoas(l.length)} · ${un[2] !== false ? "ativa" : "desativada"}`);
-    j.corpo.innerHTML = (gruposUsuarios(l, false) || '<p class="vazio">Nenhuma colaboradora nesta unidade. A unidade de cada pessoa é escolhida na janela do usuário ou em Usuários → Gerenciar.</p>')
+    j.corpo.innerHTML = (gruposUsuarios(l, false) || '<p class="vazio">Nenhum colaborador nesta unidade. A unidade de cada pessoa é escolhida na janela do usuário ou em Usuários → Gerenciar.</p>')
       + (todas ? `<p class="ua-nota">${todas === 1 ? "1 pessoa com Todas as unidades também vê" : todas + " pessoas com Todas as unidades também veem"} os links desta unidade.</p>` : "");
   };
   pintar();
@@ -1542,7 +1542,7 @@ function termosDoUsuario(u){
 }
 const buscaUsuario = (u, q) => !q || String(u.nome).toLowerCase().includes(q) || String(u.email || "").includes(q);
 
-/* Cartões no desenho do Gestão TI: iniciais, nome, e-mail, perfil, unidade e a seta. A aba Usuários
+/* Cartões no desenho do Gestão TI: iniciais, nome, e-mail, perfil, unidade e a seta. A aba Grupos
    mostra os cartões em grupos por perfil; clicar abre a janela do usuário (abrirUsuario). */
 const svgU = d => svgI(d).replace("<svg ", '<svg aria-hidden="true" ');
 const IC_U = {
@@ -1559,8 +1559,8 @@ const IC_U = {
 };
 const iniciais = s => { const p = String(s || "").trim().split(/\s+/).filter(Boolean); return p.length ? (Array.from(p[0])[0] + (p.length > 1 ? Array.from(p[p.length - 1])[0] : "")).toUpperCase() : "?"; };
 const soData = t => t ? new Date(t).toLocaleDateString("pt-BR", {timeZone: TZ}) : "—";
-const GRUPOS_PERFIL = [["ADMIN", "Administradores"], ["SUPERVISORA", "Supervisoras"], ["ATENDENTE", "Atendentes"]];
-const nPessoas = n => n === 0 ? "Nenhuma colaboradora" : n === 1 ? "1 colaboradora" : n + " colaboradoras";
+const GRUPOS_PERFIL = [["ADMIN", "Administradores"], ["SUPERVISORA", "Supervisoras"], ["ATENDENTE", "Colaboradores"]];
+const nPessoas = n => n === 0 ? "Nenhum colaborador" : n === 1 ? "1 colaborador" : n + " colaboradores";
 const chipsUsuario = (u, termos = false) => { const p = esc(String(u.perfil).toLowerCase());
   return `<span class="uc-chips"><span class="uc-nivel ${p}">${esc(NOME_PERFIL[u.perfil] || u.perfil)}</span><span class="uc-chip">${IC_U.predio}${esc(nomeUn(u.unidade))}</span>${termos ? `<span class="uc-chip">${esc(termosDoUsuario(u))}</span>` : ""}${u.ativo ? "" : '<span class="uc-chip bloq">Bloqueado</span>'}</span>`; };
 function cartaoUsuario(u){
@@ -1868,7 +1868,7 @@ const situacaoUsuario = u => u.apagado || u.substituido ? "Apagado" : u.ativo ? 
 function telaPerfilUsuario(uid){
   let aba = "sobre", evs = null, erroEv = "", desde = null, leuUsuarios = false;
   $("#conteudo").innerHTML = `
-    <div class="cfg-top pp-top"><a class="pp-volta" href="#configuracoes/usuario/lista" title="Voltar para Usuários" aria-label="Voltar para Usuários">${IC_U.voltar}</a>
+    <div class="cfg-top pp-top"><a class="pp-volta" href="#configuracoes/usuario/lista" title="Voltar para Grupos" aria-label="Voltar para Grupos">${IC_U.voltar}</a>
       <div><h1 id="ppTit">Perfil</h1><p>Perfil e atividade do usuário</p></div></div>
     <div class="cfg"><div class="pp" id="ppCorpo"><p class="vazio">Carregando…</p></div></div>`;
   const el = $("#ppCorpo");
@@ -1891,7 +1891,7 @@ function telaPerfilUsuario(uid){
     if (!el.isConnected || !leuUsuarios) return;
     if (erro) return el.innerHTML = `<p class="vazio erro">${esc(erro)}</p>`;
     const u = todosUsuarios.find(x => x.uid === uid);
-    if (!u){ $("#ppTit").textContent = "Perfil"; return el.innerHTML = '<p class="vazio">Usuário não encontrado. <a href="#configuracoes/usuario/lista">Voltar para Usuários</a></p>'; }
+    if (!u){ $("#ppTit").textContent = "Perfil"; return el.innerHTML = '<p class="vazio">Usuário não encontrado. <a href="#configuracoes/usuario/lista">Voltar para Grupos</a></p>'; }
     if (desde === null){ desde = u.criadoEm || 0; if (!desde) db.ref("cadastros/" + uid + "/em").once("value").then(s => { desde = s.val() || 0; if (desde) pintar(""); }).catch(() => {}); }
     const p = esc(String(u.perfil).toLowerCase()), naLista = listaUsuarios.some(x => x.uid === uid);
     $("#ppTit").textContent = u.nome + (uid === usuarioFb.uid ? " (você)" : "");
@@ -1954,7 +1954,7 @@ function desenharPermissoes(){
       ${["SUPERVISORA", "ATENDENTE"].map(p => `<td>${interruptor(`data-perfil="${p}"`, permPerfil(p, k), NOME_PERFIL[p] + ": " + rot)}</td>`).join("")}</tr>`).join("")).join("")
     + `<tr class="grupo"><th colspan="4">Administração · só administrador de Todas as unidades</th></tr>` + SO_ADMIN.map(([rot, desc]) => `<tr>
       <td><b>${rot}</b>${cad}<small class="bloco">${desc}</small></td><td>${interruptor("", true, "Administrador: " + rot, true)}</td>
-      <td>${interruptor("", false, "Supervisora: " + rot, true)}</td><td>${interruptor("", false, "Atendente: " + rot, true)}</td></tr>`).join("");
+      <td>${interruptor("", false, "Supervisora: " + rot, true)}</td><td>${interruptor("", false, "Colaborador: " + rot, true)}</td></tr>`).join("");
 }
 
 /* ---------- Termos ----------
@@ -2464,9 +2464,9 @@ function desenharDash(d){
         <div data-graf="un">${graficoUnidades(d)}</div>
         <div data-tab="un" hidden>${tabela(["Unidade", "Gerados", "Assinados", "Pendentes", "Expirados ou bloqueados", "Cancelados", "% assinados"], d.porUnidade.map(x => { const v = x.gerados - x.cancelados;
           return [nomeUnidade(x.unidade), num(x.gerados), num(x.assinados), num(x.pendentes), num(x.expirados), num(x.cancelados), v > 0 ? pct(x.assinados / v) : "—"]; }), [1, 2, 3, 4, 5, 6])}</div></section>
-      <section class="card d-card">${cab("at", "Por atendente", "Quem mais gerou links no período")}
+      <section class="card d-card">${cab("at", "Por colaborador", "Quem mais gerou links no período")}
         <div data-graf="at">${graficoAtendentes(d)}</div>
-        <div data-tab="at" hidden>${tabela(["Atendente", "Gerados", "Assinados", "% assinados"], d.porAtendente.map(a => [a.atendente, num(a.gerados), num(a.assinados), a.gerados ? pct(a.assinados / a.gerados) : "—"]), [1, 2, 3])}</div></section>
+        <div data-tab="at" hidden>${tabela(["Colaborador", "Gerados", "Assinados", "% assinados"], d.porAtendente.map(a => [a.atendente, num(a.gerados), num(a.assinados), a.gerados ? pct(a.assinados / a.gerados) : "—"]), [1, 2, 3])}</div></section>
     </div>
     <div class="cols2">
       <section class="card d-card">${cab("hr", "Horários de movimento", "Links gerados por dia da semana e hora do dia")}${graficoHorarios(d)}</section>
