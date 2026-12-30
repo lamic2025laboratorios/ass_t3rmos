@@ -9,6 +9,12 @@ let okLogin = false, emailLogin = "";   // aviso verde (senha nova, e-mail confi
 const ehAdmin = () => perfil && perfil.perfil === "ADMIN";
 const ehAdminGeral = () => ehAdmin() && perfil.unidade === "TODAS";
 const NOME_PERFIL = {ADMIN: "Administrador", SUPERVISORA: "Supervisora", ATENDENTE: "Colaborador"};
+/* ---------- versão do sistema ----------
+   Único lugar do número da versão (GT.VERSAO, o mesmo nome do Gestão TI). Aparece no rodapé
+   das telas de entrada ("Sistema TI · vX.Y.Z", em telaEntrada).
+   A cada versão nova (tag vX.Y.Z do PR), trocar aqui no mesmo commit. */
+const GT = window.GT = window.GT || {};
+GT.VERSAO = "v1.1.0";
 
 /* Permissões por perfil (Configurações → Usuários → Permissões), gravadas em config/permissoes.
    O administrador tem todas. [chave, rótulo, explicação, conferida também pelas regras do banco] */
@@ -236,6 +242,7 @@ function telaEntrada(conteudo){
       <div class="au-marca"><b>Sistema de Termos</b></div>
       <hr class="au-linha">
       <div class="au-corpo">${conteudo}</div>
+      <p class="au-pe">Sistema TI · ${GT.VERSAO}</p>
     </div>
     <div class="au-dir">
       <img src="img/logo-lamic.png" alt="LAMIC Laboratório" class="au-logo">
