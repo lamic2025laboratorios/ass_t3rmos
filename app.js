@@ -153,7 +153,7 @@ function pintarPedidos(){
 let desligar = [];   // listeners a desligar ao trocar de tela
 function pararListeners(){ desligar.forEach(f => { try { f(); } catch(e){} }); desligar = []; }
 function rota(){
-  pararListeners();
+  pararListeners(); escTela = null;
   const h = location.hash;
   if (h.startsWith("#assinar=")) return location.replace(linkDo(h.slice(9)));   // links antigos
   cabecalho();
@@ -174,7 +174,38 @@ function textoAbrindo(){
   const aba = s && abasConfig().find(x => x.id === s), sub = aba && ss && aba.subs.find(x => x[0] === ss);
   return "Abrindo " + (sub ? sub[1] : aba ? aba.nome : "as Configurações") + "…";
 }
-addEventListener("hashchange", () => { if (authPronto && usuarioFb && perfil) mostrarCarga(textoAbrindo()); rota(); });
+addEventListener("hashchange", () => { marcarNav(); if (authPronto && usuarioFb && perfil) mostrarCarga(textoAbrindo()); rota(); });
+
+/* Esc: fecha sempre o que foi aberto por último, um de cada vez; sem nada aberto, volta para a página anterior.
+   Ordem: 1) o menu da conta; 2) o pop-up mais recente (com 3 abertos, fecha o de cima, depois o do meio e
+   por último o de baixo); 3) a barra lateral aberta no celular; 4) o que a tela tem aberto (no perfil, os
+   dados abertos para editar); 5) com o cursor num campo da página, sai do campo (o que foi digitado fica);
+   6) a página anterior do sistema (nunca sai do sistema). Com a tela de carregamento aberta, o Esc espera. */
+let navN = 0;          // a posição desta página no histórico do navegador (0 = a primeira aberta no sistema nesta aba)
+let escTela = null;    // a tela pode tratar o Esc antes de voltar de página (devolve true se tratou); rota() zera
+function marcarNav(){
+  try {
+    const s = history.state;
+    if (s && Number.isInteger(s.navN)) navN = s.navN;   // voltou ou avançou para uma página já vista
+    else { navN++; history.replaceState(Object.assign({}, s, {navN}), ""); }   // página nova
+  } catch(e){}
+}
+try { const s = history.state; if (s && Number.isInteger(s.navN)) navN = s.navN; else history.replaceState(Object.assign({}, s, {navN: 0}), ""); } catch(e){}
+const CAMPO_ESC = "input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=file]),textarea,select,[contenteditable=true]";
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  esconderDica();
+  const c = document.getElementById("carga"); if (c && !c.classList.contains("sai")) return;
+  const menu = $("#sbMenu");
+  if (menu && !menu.hidden){ e.preventDefault(); abrirMenuConta(false); $("#sbMais").focus(); return; }
+  const pop = [...document.querySelectorAll(".modal")].pop();
+  if (pop){ e.preventDefault(); if (pop._fechar) pop._fechar(); return; }   // a troca de senha obrigatória não fecha
+  if ($("#sidebar").classList.contains("sb-open")){ e.preventDefault(); abrirGaveta(false); return; }
+  if (escTela && escTela()){ e.preventDefault(); return; }
+  const a = document.activeElement;
+  if (a && a !== document.body && a.matches(CAMPO_ESC)){ e.preventDefault(); a.blur(); return; }
+  if (navN > 0 && authPronto && usuarioFb && perfil && !acaoEmail){ e.preventDefault(); history.back(); }
+});
 
 function cabecalho(){
   const painel = firebaseOk && authPronto && !!usuarioFb && !!perfil;
@@ -530,7 +561,7 @@ let acaoEmail = (() => {
     const q = new URLSearchParams(location.search), modo = q.get("mode"), codigo = q.get("oobCode");
     const volta = q.get("senha") === "nova" ? "voltouSenha" : q.get("email") === "confirmado" ? "voltouEmail" : "";
     if (!(modo && codigo) && !volta) return null;
-    history.replaceState(null, "", location.pathname + location.hash);
+    history.replaceState(history.state, "", location.pathname + location.hash);   // guarda a posição no histórico (o Esc usa)
     if (volta){ const e = normEmail(q.get("e")); return {modo: volta, email: emailValido(e) ? e : "", aberta: false}; }
     return {modo, codigo, aberta: false};
   } catch(e){ return null; }
@@ -863,6 +894,7 @@ function abrirTrocaSenha(obrigatoria){
   document.body.appendChild(d);
   const fechar = () => d.remove();
   if (!obrigatoria){
+    d._fechar = fechar;   // o Esc fecha; a troca obrigatória (senha fraca) não fecha
     $("#tsX").onclick = fechar; d.onclick = e => { if (e.target === d) fechar(); };
     $("#tsLink").onclick = async () => {   // o mesmo link do "Esqueci a senha", para o e-mail de quem está logado
       const b = $("#tsLink"), email = auth.currentUser && auth.currentUser.email; if (!email || b.disabled) return;
@@ -1015,19 +1047,14 @@ function iniciarSidebar(){
   $("#sair").innerHTML = `${ICON.sair} Sair do sistema`;
   $("#sair").onclick = async () => {
     abrirMenuConta(false); mostrarCarga("Saindo do sistema…", false);   // fecha quando a tela de login aparecer
-    history.replaceState(null, "", location.pathname + location.search);   // limpa o endereço sem redesenhar o painel
+    history.replaceState(history.state, "", location.pathname + location.search);   // limpa o endereço sem redesenhar o painel (guarda a posição no histórico, que o Esc usa)
     await registrarSaida("pelo botão Sair do sistema");
     auth.signOut();
   };
   $("#sbMais").onclick = () => abrirMenuConta(menu.hidden);
   document.addEventListener("pointerdown", e => { if (!menu.hidden && !menu.contains(e.target) && !conta.contains(e.target)) abrirMenuConta(false); });
   menu.addEventListener("focusout", e => { if (e.relatedTarget && !menu.contains(e.relatedTarget) && !conta.contains(e.relatedTarget)) abrirMenuConta(false); });
-  document.addEventListener("keydown", e => {
-    if (e.key !== "Escape") return;
-    esconderDica();
-    if (!menu.hidden){ abrirMenuConta(false); $("#sbMais").focus(); }
-    else abrirGaveta(false);
-  });
+  // o Esc do menu da conta e da barra aberta no celular fica no Esc geral (perto das rotas)
   addEventListener("resize", () => { esconderDica(); abrirMenuConta(false); });
   sbCelular.addEventListener("change", () => { abrirGaveta(false); atualizarHamburguer(); });
 }
@@ -1374,14 +1401,11 @@ function abrirJanela({id = "", titulo, sub = "", topo = "", classe = "", fixa = 
   const sp = $(".jan-sub", d), subtitulo = s => { sp.textContent = s || ""; sp.hidden = !s; };
   $("h2", d).textContent = titulo; subtitulo(sub);
   document.body.appendChild(d);
-  const tecla = e => { if (e.key === "Escape" && [...document.querySelectorAll(".modal")].pop() === d) fechar(); };
   const fechar = () => {
-    document.removeEventListener("keydown", tecla);
     if (!d.isConnected) return;
     d.remove(); if (botao && botao.isConnected) botao.focus();
   };
-  d._fechar = fechar;
-  document.addEventListener("keydown", tecla);
+  d._fechar = fechar;   // o Esc fecha a janela aberta por último (ver o Esc, perto das rotas)
   desligar.push(fechar);
   let fora = false;   // só fecha se o clique começou e terminou fora da janela
   d.onpointerdown = e => { fora = e.target === d; };
@@ -1690,7 +1714,8 @@ function acessosUsuario(u){
 /* Janela do usuário (como no Gestão TI): perfil, unidade, cadastro, acessos e as ações.
    Perfil e unidade salvam ao escolher. Ninguém muda o próprio usuário (as regras também não deixam):
    na própria janela fica só "Alterar senha". Senha de outra pessoa: o link vai para o e-mail dela. */
-function abrirUsuario(uid){
+/* noPerfil: aberta pelo botão "Acessos e ações" do perfil; aí "Ver perfil e atividade" só fecha a janela */
+function abrirUsuario(uid, noPerfil = false){
   let u = listaUsuarios.find(x => x.uid === uid); if (!u) return;
   const eu = u.uid === usuarioFb.uid;
   const j = abrirJanela({id: "janUsuario", titulo: u.nome + (eu ? " (você)" : ""), avatar: iniciais(u.nome), classe: "jan-m jan-u jan-usr"});
@@ -1726,6 +1751,7 @@ function abrirUsuario(uid){
         ${eu ? "" : `${travado ? `<button type="button" class="sec" id="udDestrava" title="Apaga as senhas erradas: a pessoa entra na hora com a senha de sempre">${IC_U.desbloq} Liberar login</button>` : ""}
           <button type="button" class="sec${u.ativo ? " bloq" : ""}" id="udBloq">${u.ativo ? IC_U.bloq + " Bloquear" : IC_U.desbloq + " Desbloquear"}</button>
           <button type="button" class="sec perigo" id="udApagar">${ICON.lixo} Apagar</button>`}</div></div>`;
+    if (noPerfil) $("#udPerfil", j.corpo).onclick = e => { e.preventDefault(); j.fechar(); };
     $("#uSenha", j.corpo).onclick = async () => {
       if (eu){ j.fechar(); return abrirTrocaSenha(); }
       const b = $("#uSenha", j.corpo); if (b.disabled) return;
@@ -1959,10 +1985,10 @@ function apagarUsuario(u, depois){
    Como no Gestão TI: cartão com a pessoa e, na lateral, Sobre, Atividade e a senha.
    Sobre: clicar num dado abre a edição e "Salvar alterações" grava tudo de uma vez. A própria pessoa
    muda o nome, o telefone e o texto "Sobre" (os dois opcionais); as regras não deixam mudar mais nada.
-   O telefone e o "Sobre" só a própria pessoa preenche. O administrador geral muda nome, status e
-   termos de outra pessoa. Como no Gestão TI, o e-mail de acesso não muda (nem pela pessoa, nem pelo
-   administrador). Perfil e unidade não mudam aqui: só em Configurações → Usuários (janela do usuário
-   e Editar), com o administrador geral. Atividade: os números da pessoa em 2x2.
+   O telefone e o "Sobre" só a própria pessoa preenche. O administrador geral muda nome, unidade,
+   perfil, status e termos de outra pessoa (perfil e unidade também na janela do usuário e no Editar;
+   ninguém muda o próprio). Como no Gestão TI, o e-mail de acesso não muda (nem pela pessoa, nem pelo
+   administrador). Trocar de aba abre a tela de carregamento leve. Atividade: os números da pessoa em 2x2.
    Ao lado, o histórico: "Todas as atividades" para o administrador geral (o único que as regras deixam
    ler os registros de todos), com filtro por pessoa e por evento; "Minhas atividades" para os outros.
    Os registros da pessoa juntam os do acesso antigo, quando o e-mail foi trocado (anteriores). */
@@ -1987,8 +2013,8 @@ const chavesTermos = t => t ? Object.keys(t).filter(k => t[k] === true).sort().j
 const CAMPOS_PERFIL = [["nome", "Nome"], ["email", "E-mail"], ["tel", "Telefone"], ["sobre", "Sobre"], ["unidade", "Unidade"], ["perfil", "Perfil"], ["ativo", "Status"], ["termos", "Termos que pode gerar"]];
 // o que a própria pessoa muda no perfil (o telefone e o "Sobre" são opcionais; o e-mail não muda)
 const EDITA_PROPRIO = ["nome", "tel", "sobre"];
-// o que o administrador geral muda no perfil de outra pessoa (perfil e unidade ficam só em Configurações → Usuários)
-const EDITA_NO_PERFIL = ["nome", "ativo", "termos"];
+// o que o administrador geral muda no perfil de outra pessoa (perfil e unidade também mudam em Configurações → Usuários; ninguém muda o próprio)
+const EDITA_NO_PERFIL = ["nome", "unidade", "perfil", "ativo", "termos"];
 // telefone: só números, espaço, ponto, ( ), + e -, como nas regras do banco
 const TEL_OK = /^[0-9()+. -]{6,30}$/;
 // o uid da pessoa e os dos acessos antigos dela (antes de trocar o e-mail)
@@ -2028,8 +2054,8 @@ function telaPerfilUsuario(uid, proprio = false){
     const atual = u.substituidoPor && admin ? ` <a href="#configuracoes/usuario/perfil/${esc(encodeURIComponent(u.substituidoPor))}">Abrir o perfil atual</a>.` : "";
     const txt = u.substituido ? "Este acesso foi trocado por um e-mail novo e ficou só para consulta." + atual
       : morto() ? "Usuário apagado: os dados ficam só para consulta."
-      : eu ? `Clique no seu nome, no telefone ou no “Sobre” para editar e depois em “Salvar alterações”. O e-mail de acesso não pode ser trocado. Unidade, perfil, status e termos só ${admin ? "outro administrador" : "o administrador"} muda, em Configurações → Usuários.`
-      : "Clique no nome, no status ou nos termos para editar e depois em “Salvar alterações”. O e-mail de acesso não pode ser trocado, e o telefone e o “Sobre” só a própria pessoa preenche. Perfil e unidade mudam só em Configurações → Usuários (botão “Acessos e ações”).";
+      : eu ? `Clique no seu nome, no telefone ou no “Sobre” para editar e depois em “Salvar alterações”. O e-mail de acesso não pode ser trocado. Unidade, perfil, status e termos só ${admin ? "outro administrador" : "o administrador"} muda.`
+      : "Clique no nome, na unidade, no perfil, no status ou nos termos para editar e depois em “Salvar alterações”. O e-mail de acesso não pode ser trocado, e o telefone e o “Sobre” só a própria pessoa preenche.";
     const senha = podeSenha() ? `<button type="button" class="sec pp-senha" data-senha>${IC_U.chave} ${eu ? "Alterar senha" : "Redefinir senha"}</button>
       <small>${eu ? "Informe a senha atual e a nova." : "Envia para o e-mail da pessoa o link para criar uma senha nova (vale 1 hora)."}</small>` : "—";
     return `<h2 class="pp-h2">Sobre</h2><p class="pp-txt">${txt}</p>
@@ -2045,6 +2071,12 @@ function telaPerfilUsuario(uid, proprio = false){
     if (c === "tel") return `<input id="ppE-tel" type="tel" maxlength="30" autocomplete="off" inputmode="tel" aria-label="Telefone" placeholder="Ex.: (88) 98765-4321" value="${esc(u.tel || "")}">`;
     if (c === "sobre") return `<textarea id="ppE-sobre" maxlength="500" rows="3" aria-label="Sobre" placeholder="Ex.: o que você faz na unidade, seus horários, como falar com você">${esc(u.sobre || "")}</textarea>`;
     if (c === "ativo") return `<select id="ppE-ativo" aria-label="Status"><option value="1">Ativo</option><option value="0">Bloqueado</option></select>`;
+    if (c === "unidade"){
+      const falta = u.unidade !== "TODAS" && !UNIDADES.some(x => x[0] === u.unidade);
+      return `<select id="ppE-unidade" aria-label="Unidade"><option value="TODAS">Todas as unidades</option>${UNIDADES.map(x => `<option value="${esc(x[0])}">${esc(x[0])} – ${esc(x[1])}</option>`).join("")}${falta ? `<option value="${esc(u.unidade)}">${esc(u.unidade)} (unidade apagada)</option>` : ""}</select>`;
+    }
+    // o perfil leva embaixo o que ele permite (como no Editar)
+    if (c === "perfil") return `<select id="ppE-perfil" aria-label="Perfil" aria-describedby="ppE-perfDica">${Object.entries(NOME_PERFIL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select><small class="pp-dica" id="ppE-perfDica"></small>`;
     const modelos = todosModelos().filter(m => !m.removido);
     return `<div class="pp-termos">${linhaChave("Todos os termos", "Inclui os termos cadastrados depois.", interruptor('id="ppE-todos"', !u.termos, "Todos os termos"))}
       <ul class="fu-termos" id="ppE-lista">${modelos.map(m => `<li><label class="chk"><input type="checkbox" value="${esc(familiaDe(m))}" ${u.termos && u.termos[familiaDe(m)] ? "checked" : ""}><span>${esc(m.nome)}${m.ativo ? "" : " <small>(inativo)</small>"}</span></label></li>`).join("") || '<li class="vazio">Nenhum termo cadastrado.</li>'}</ul></div>`;
@@ -2055,6 +2087,8 @@ function telaPerfilUsuario(uid, proprio = false){
     abertos.add(c);
     const dd = $("dd", l); dd.innerHTML = editor(c); l.classList.add("editando");
     if (c === "ativo") $("#ppE-ativo").value = u.ativo === true ? "1" : "0";
+    if (c === "unidade") $("#ppE-unidade").value = u.unidade;
+    if (c === "perfil"){ const s = $("#ppE-perfil"), d = () => { $("#ppE-perfDica").textContent = dicaPerfil(s.value); }; s.value = u.perfil; d(); s.onchange = d; }
     if (c === "termos"){ const t = () => { $("#ppE-lista").hidden = $("#ppE-todos").checked; }; t(); $("#ppE-todos").onchange = t; }
     $("#ppSalvar").hidden = false;
     const f = dd.querySelector("input:not([type=checkbox]),select,textarea") || dd.querySelector("input");
@@ -2079,6 +2113,8 @@ function telaPerfilUsuario(uid, proprio = false){
       const v = $("#ppE-sobre").value.replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, 500);
       if (v !== (u.sobre || "")){ muda.sobre = v || null; partes.push(v ? "“Sobre” alterado" : "“Sobre” apagado"); }
     }
+    if (abertos.has("unidade")){ const v = $("#ppE-unidade").value; if (v && v !== u.unidade){ muda.unidade = v; partes.push(`unidade: ${nomeUn(u.unidade)} → ${nomeUn(v)}`); } }
+    if (abertos.has("perfil")){ const v = $("#ppE-perfil").value; if (v && v !== u.perfil){ muda.perfil = v; partes.push(`perfil: ${NOME_PERFIL[u.perfil] || u.perfil} → ${NOME_PERFIL[v] || v}`); } }
     if (abertos.has("ativo")){ const v = $("#ppE-ativo").value === "1"; if (v !== (u.ativo === true)){ muda.ativo = v; partes.push(v ? "desbloqueado" : "bloqueado"); } }
     if (abertos.has("termos")){
       let t = null;
@@ -2107,9 +2143,21 @@ function telaPerfilUsuario(uid, proprio = false){
       toast(eu ? "Seu perfil foi atualizado" : "Usuário " + u.nome + " atualizado");
       fecharEdicao(); pintarCard();
     };
-    // bloquear pede confirmação
-    if (muda.ativo === false) return confirmar({titulo: "Bloquear usuário", sub: `${u.nome} · ${u.email}`, icone: IC_U.bloq, classeOk: "perigo-f", botao: "Bloquear e salvar",
-      texto: "A pessoa perde o acesso ao painel na hora, até ser desbloqueada. O cadastro e o que ela fez continuam guardados.", acao: async () => { await gravar(); return true; }});
+    // bloquear e dar ou tirar o perfil Administrador pedem confirmação (os dois juntos, numa confirmação só)
+    const avisos = [];
+    if (muda.perfil && (muda.perfil === "ADMIN" || u.perfil === "ADMIN")){
+      const dar = muda.perfil === "ADMIN", un = muda.unidade || u.unidade;
+      avisos.push({titulo: dar ? "Dar o perfil Administrador" : "Tirar o perfil Administrador", icone: ICON.user, classeOk: "",
+        texto: dar ? (un === "TODAS" ? "Com Todas as unidades, a pessoa passa a poder tudo, inclusive cuidar de usuários, termos e configurações." : "A pessoa passa a ter todas as ações de termo da unidade dela.")
+          : `A pessoa passa a ter só o que o perfil ${NOME_PERFIL[muda.perfil]} permite em Permissões.`});
+    }
+    if (muda.ativo === false) avisos.push({titulo: "Bloquear usuário", icone: IC_U.bloq, classeOk: "perigo-f",
+      texto: "A pessoa perde o acesso ao painel na hora, até ser desbloqueada. O cadastro e o que ela fez continuam guardados."});
+    if (avisos.length){
+      const a = avisos.length === 1 ? avisos[0] : {titulo: "Confirmar alterações", icone: IC_U.bloq, classeOk: "perigo-f", texto: avisos.map(x => x.texto).join(" ")};
+      return confirmar({titulo: a.titulo, sub: `${u.nome} · ${u.email}`, icone: a.icone, classeOk: a.classeOk, botao: muda.ativo === false && avisos.length === 1 ? "Bloquear e salvar" : avisos.length > 1 ? "Salvar alterações" : a.titulo,
+        texto: a.texto, acao: async () => { await gravar(); return true; }});
+    }
     const b = $("#ppOk", el); if (b) b.disabled = true;
     try { await comCarga("Salvando…", gravar); }
     catch(e){ err("Não foi possível salvar: " + msgErro(e)); }
@@ -2233,11 +2281,13 @@ function telaPerfilUsuario(uid, proprio = false){
   };
   const pintarRegistros = () => { if (aba === "ativ") pintarBox(); if (!admin) pintarGeral(); };
   /* Os registros da pessoa (e dos acessos antigos dela), do mais novo para o mais antigo. O filtro pelo uid se repete aqui, por garantia. */
+  // devolve a leitura em andamento (a troca de aba espera por ela com a tela de carregamento aberta)
+  let leitura = Promise.resolve();
   const lerAtividade = () => {
-    if (lendo || !u) return;
+    if (lendo || !u) return leitura;
     lendo = true; pintarRegistros();
     const ids = uidsDaPessoa(u), lim = limite;
-    Promise.all(ids.map(id => db.ref("auditoria").orderByChild("uid").equalTo(id).limitToLast(lim).once("value"))).then(ss => {
+    return leitura = Promise.all(ids.map(id => db.ref("auditoria").orderByChild("uid").equalTo(id).limitToLast(lim).once("value"))).then(ss => {
       const l = []; let cheio = false;
       ss.forEach((s, i) => { let n = 0; s.forEach(c => { const v = c.val(); if (v && v.uid === ids[i]){ l.push(v); n++; } }); if (n >= lim) cheio = true; });
       evs = l.sort((a, b) => (b.em || 0) - (a.em || 0)); acabou = !cheio; erroEv = "";
@@ -2253,14 +2303,15 @@ function telaPerfilUsuario(uid, proprio = false){
   /* ----- Desenho ----- */
   const pintarCard = () => {
     const c = $("#ppCard", el); if (!c) return;
-    const p = esc(String(u.perfil).toLowerCase()), acoes = admin && !eu && listaUsuarios.some(x => x.uid === uid);
+    // o administrador geral tem "Acessos e ações" em todo perfil, inclusive no dele
+    const p = esc(String(u.perfil).toLowerCase()), acoes = admin && listaUsuarios.some(x => x.uid === uid);
     $("#ppTit").textContent = proprio ? "Meu perfil" : u.nome + (eu ? " (você)" : "");
     c.innerHTML = `<span class="pp-av ${p}" aria-hidden="true">${esc(iniciais(u.nome))}</span>
       <div class="pp-quem"><b class="pp-nome">${esc(u.nome)}</b><span class="pp-mail">${esc(u.email)}</span>
         <dl class="pp-stats"><div><dt>Membro desde</dt><dd>${esc(soData(desde))}</dd></div><div><dt>Unidade</dt><dd>${esc(nomeUn(u.unidade))}</dd></div>
           <div><dt>Perfil</dt><dd>${esc(NOME_PERFIL[u.perfil] || u.perfil)}</dd></div><div><dt>Status</dt><dd>${pilulaSituacao(u)}</dd></div></dl></div>
       ${acoes ? `<button type="button" class="sec pp-acoes" id="ppAcoes">${ICON.user} Acessos e ações</button>` : ""}`;
-    if ($("#ppAcoes", c)) $("#ppAcoes", c).onclick = () => abrirUsuario(uid);
+    if ($("#ppAcoes", c)) $("#ppAcoes", c).onclick = () => abrirUsuario(uid, true);
     const s = $("#ppSenha", el); if (s) s.hidden = !podeSenha();
   };
   // com dados abertos para editar, a caixa Sobre não é redesenhada (o que foi digitado fica)
@@ -2301,8 +2352,8 @@ function telaPerfilUsuario(uid, proprio = false){
       if (abertos.size){ toast("Salve ou descarte as alterações antes de trocar de aba.", true); const ok = $("#ppOk", el); if (ok) ok.focus(); return; }
       aba = a;
       el.querySelectorAll(".pp-nav [data-aba]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.aba === aba)));
-      pintarBox(true);
-      if (aba === "ativ" && !evs && !lendo) lerAtividade();
+      // a tela de carregamento leve (azul translúcida) cobre a troca de aba; na Atividade, até os números chegarem
+      comCarga(aba === "ativ" ? "Abrindo a Atividade…" : "Abrindo o Sobre…", () => { pintarBox(true); return aba === "ativ" && !evs ? lerAtividade() : null; });
     };
     const box = $("#ppBox", el);
     box.onclick = e => {
@@ -2317,8 +2368,9 @@ function telaPerfilUsuario(uid, proprio = false){
     box.onkeydown = e => {
       if (aba !== "sobre" || !abertos.size) return;
       if (e.key === "Enter" && e.target.matches("input:not([type=checkbox])")){ e.preventDefault(); salvar(); }
-      else if (e.key === "Escape"){ e.stopPropagation(); fecharEdicao(); }
     };
+    // Esc com dados abertos para editar descarta a edição (antes de voltar de página)
+    escTela = () => { if (aba !== "sobre" || !abertos.size) return false; fecharEdicao(); const b = $('.pp-nav [data-aba="sobre"]', el); if (b) b.focus(); return true; };
   };
   const pintar = () => {
     if (!el.isConnected || !carregou) return;
@@ -2354,7 +2406,7 @@ function telaPerfilUsuario(uid, proprio = false){
 /* Permissões por perfil: o administrador tem todas; supervisora e atendente são ligadas aqui */
 const SO_ADMIN = [
   ["Gerenciar usuários e permissões", "Cadastrar, editar e apagar usuários e mudar estas permissões."],
-  ["Mudar o perfil e a unidade dos usuários", "Só em Configurações → Usuários (janela do usuário ou Editar). Ninguém muda o próprio."],
+  ["Mudar o perfil e a unidade dos usuários", "No perfil da pessoa ou em Configurações → Usuários (janela do usuário ou Editar). Ninguém muda o próprio."],
   ["Configurar Gerais", "Número do pedido e unidades."],
   ["Cadastrar e editar termos", "Termos novos, versões novas e apagar."],
   ["Ver o histórico de eventos", "Quem entrou, gerou, cancelou e alterou configurações."]

@@ -709,14 +709,24 @@ button.pp-valor{display:inline-flex;align-items:center;justify-content:flex-end;
 button.pp-valor:hover{background:#F5F7FC}
 .pp-valor:hover .svg,.pp-valor:focus-visible .svg{opacity:1;color:var(--blue)}
 .pp-valor:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
-.pp-linha.editando{align-items:center;background:#FBFCFE}
-.pp-linha.editando dd{flex:1;max-width:440px;text-align:left;font-weight:400}
-.pp-linha.editando :is(input:not([type=checkbox]),select){width:100%;margin:0}
+.pp-linha.editando{align-items:flex-start;background:#FBFCFE}
+.pp-linha.editando dt{padding-top:10px}
+/* a mesma largura em todas as linhas, qualquer que seja o tamanho do nome do dado ao lado */
+.pp-linha.editando dd{flex:none;width:min(380px,calc(100% - 170px));min-width:0;text-align:left;font-weight:400}
+/* Campos abertos para editar: os de escrever e as listas de seleção com o mesmo tamanho, a mesma borda e o mesmo foco */
+.pp-linha.editando :is(input:not([type=checkbox]),select,textarea){display:block;width:100%;margin:0;padding:8px 12px;border:1px solid #D3DAE6;border-radius:10px;background-color:#fff;font:inherit;font-size:14.5px;font-weight:500;line-height:1.4;color:var(--ink);box-shadow:0 1px 2px rgba(15,23,48,.05);transition:border-color .15s,box-shadow .15s}
+.pp-linha.editando :is(input:not([type=checkbox]),select){height:40px}
+.pp-linha.editando :is(input:not([type=checkbox]),select,textarea):hover{border-color:#AEB9CE}
+.pp-linha.editando :is(input:not([type=checkbox]),select,textarea):focus{outline:2px solid transparent;border-color:var(--blue);box-shadow:0 0 0 3px rgba(47,111,219,.16)}
+/* lista de seleção com a seta desenhada, igual em todos os navegadores */
+.pp-linha.editando select{-webkit-appearance:none;appearance:none;padding-right:38px;cursor:pointer;text-overflow:ellipsis;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235C6B82' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;background-size:16px}
+@media(forced-colors:active){.pp-linha.editando select{-webkit-appearance:auto;appearance:auto;background-image:none;padding-right:12px}}
+/* o que o perfil escolhido permite, embaixo da lista */
+.pp-dica{display:block;margin-top:6px;font-size:12.5px;line-height:1.45;color:#5c6478}
 /* Telefone e "Sobre": em branco, "Não informado" em cinza; o "Sobre" mantém as quebras de linha */
 .pp-vazio{font-weight:400;color:#8a93a8}
 .pp-multi{white-space:pre-line}
-.pp-linha.editando textarea{display:block;width:100%;min-height:84px;margin:0;padding:11px 12px;border:1px solid var(--line);border-radius:10px;font:inherit;font-weight:500;font-size:16px;line-height:1.45;color:var(--ink);background:#fff;resize:vertical}
-.pp-linha.editando textarea:focus{outline:2px solid var(--blue);border-color:var(--blue)}
+.pp-linha.editando textarea{min-height:92px;padding-top:9px;padding-bottom:9px;line-height:1.45;resize:vertical}
 .pp-termos>.linha{padding:4px 0;border:0}
 /* Status: o "Liberar login" fica embaixo do valor */
 .pp-linha#ppL-ativo:not(.editando) dd{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
@@ -743,7 +753,8 @@ button.pp-senha .svg{width:15px;height:15px}
 @media(max-width:760px){.pp-meio{grid-template-columns:minmax(0,1fr)}.pp-nav{flex-direction:row}.pp-nav button{flex:1;justify-content:center}
   .pp-card{gap:14px;padding:18px}.pp-av{width:68px;height:68px;font-size:24px}.pp-box{padding:16px}.pp-ativ li{flex-wrap:wrap}.pp-ativ time{width:100%;padding-left:44px}
   .pp-nav{flex-wrap:wrap}.pp-nav .pp-nav-senha{flex-basis:100%;margin-top:0}.pp-nav .pp-nav-senha::before{display:none}
-  .pp-linha.editando{flex-direction:column;align-items:stretch;gap:8px}.pp-linha.editando dd{max-width:none}
+  .pp-linha.editando{flex-direction:column;align-items:stretch;gap:8px}.pp-linha.editando dt{padding-top:0}.pp-linha.editando dd{flex:none;width:auto;max-width:none}
+  .pp-linha.editando :is(input:not([type=checkbox]),select,textarea){font-size:16px}   /* abaixo disso o iPhone dá zoom ao tocar no campo */
   .pp-g-filtros{grid-template-columns:minmax(0,1fr)}.pp-g-filtros select{font-size:16px}.pp-geral>.pp-cab,.pp-geral>.vazio,.pp-g-filtros,.pp-g-info,.pp-g-lista,.pp-g-pe{padding-left:14px;padding-right:14px}}
 .fu-termos{display:grid;gap:6px;margin:10px 0 0;padding:0;list-style:none}
 .fu-termos .chk{margin:0;padding:9px 12px;border:1px solid #e3e6ef;border-radius:10px;background:#fff;font-size:14px}
