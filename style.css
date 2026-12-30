@@ -364,7 +364,7 @@ img,canvas,iframe{max-width:100%}
 /* ---------- Atendimento: formulário e prévia lado a lado, mesma altura ---------- */
 .atend .card{margin-bottom:0}
 @media(min-width:1130px){
-  .atend{padding-top:20px;padding-bottom:20px}
+  .atend .at-corpo{padding-bottom:24px}
   .atend .cols{grid-template-columns:minmax(0,480px) minmax(0,1fr);align-items:stretch}
   .atend .pv{display:flex;flex-direction:column}
   .atend .pv iframe{flex:1;height:auto;min-height:420px}
@@ -472,6 +472,9 @@ button.perigo.armado{background:#FDE4E4}
 .jan-txt{margin:0 0 12px;font-size:14.5px;line-height:1.5;color:var(--ink)}
 .jan-alerta{margin:0 0 12px;padding:10px 12px;border:1px solid #F5CF52;border-radius:10px;background:#FEF6E0;color:#6B3A06;font-size:13px;line-height:1.45}
 .jan-alerta:empty{display:none}
+/* Aviso "Alterações não salvas" (X, clique fora ou Esc numa janela com algo mudado) */
+.jan-aviso .jan-txt{margin-bottom:6px}
+.jan-aviso .av-dica{margin:0 0 14px;font-size:13px;line-height:1.45}
 .jan-acoes{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin-top:4px}
 .jan button:not(.ic){padding:9px 18px;border-radius:10px;font-size:14px}
 .jan button.sec:not(.ic){background:#fff;border:1px solid #D6DEEB;color:var(--navy)}
