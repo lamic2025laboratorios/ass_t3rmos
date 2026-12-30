@@ -969,6 +969,8 @@ body:has(.au) header.top{display:none}
 .au .au-link:hover{background:none;color:#7fb0ff;text-decoration:underline;text-underline-offset:3px}
 .au .au-link:focus-visible{outline:2px solid #4f8de8;outline-offset:2px}
 .au-carregando{margin:0;font-size:14px;color:#b8c5dc}
+/* Rodapé "Sistema TI · v…" no pé do painel escuro, como no Gestão TI (cor um pouco mais clara, para ler bem no fundo escuro) */
+.au-pe{margin:0;padding-top:22px;text-align:center;font-size:11.5px;color:#8193b3}
 /* Verificação "não sou um robô" no fundo escuro */
 .au .desafio{margin:0 0 16px;padding:12px;border:1px solid rgba(148,173,214,.22);border-radius:12px;background:rgba(11,22,48,.7)}
 .au .desafio p{margin:0 0 8px;font-size:13px;color:#b8c5dc}
