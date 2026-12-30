@@ -180,7 +180,8 @@ addEventListener("hashchange", () => { marcarNav(); if (authPronto && usuarioFb 
    Ordem: 1) o menu da conta; 2) o pop-up mais recente (com 3 abertos, fecha o de cima, depois o do meio e
    por último o de baixo); 3) a barra lateral aberta no celular; 4) o que a tela tem aberto (no perfil, os
    dados abertos para editar); 5) com o cursor num campo da página, sai do campo (o que foi digitado fica);
-   6) a página anterior do sistema (nunca sai do sistema). Com a tela de carregamento aberta, o Esc espera. */
+   6) a página anterior do sistema (nunca sai do sistema). Com a tela de carregamento aberta, o Esc espera.
+   Pop-up ou edição do perfil com algo mudado: o Esc pergunta antes (ver "Alterações não salvas", perto das janelas). */
 let navN = 0;          // a posição desta página no histórico do navegador (0 = a primeira aberta no sistema nesta aba)
 let escTela = null;    // a tela pode tratar o Esc antes de voltar de página (devolve true se tratou); rota() zera
 function marcarNav(){
@@ -199,7 +200,8 @@ document.addEventListener("keydown", e => {
   const menu = $("#sbMenu");
   if (menu && !menu.hidden){ e.preventDefault(); abrirMenuConta(false); $("#sbMais").focus(); return; }
   const pop = [...document.querySelectorAll(".modal")].pop();
-  if (pop){ e.preventDefault(); if (pop._fechar) pop._fechar(); return; }   // a troca de senha obrigatória não fecha
+  // _pedir pergunta antes se há campos mudados (ver "Alterações não salvas"); a troca de senha obrigatória não fecha
+  if (pop){ e.preventDefault(); if (pop._pedir) pop._pedir(); else if (pop._fechar) pop._fechar(); return; }
   if ($("#sidebar").classList.contains("sb-open")){ e.preventDefault(); abrirGaveta(false); return; }
   if (escTela && escTela()){ e.preventDefault(); return; }
   const a = document.activeElement;
@@ -690,7 +692,7 @@ async function telaCadastro(){
       <small class="hint campo-dica">8 caracteres ou mais, com pelo menos 1 número e 1 símbolo (ex.: ! @ # $ %).</small>`)}
     <label class="chk lgpd-chk"><input type="checkbox" id="cAceite"><span>Li e concordo com os ${linkDoc("termos", "Termos de uso")} e declaro estar ciente da ${linkDoc("privacidade", "Política de privacidade")} e do ${linkDoc("cookies", "uso de cookies")}.</span></label>
     <div class="err" id="cErr" role="alert"></div>
-    <div class="jan-acoes"><button type="button" class="sec" data-volta>Cancelar</button><button id="cEnviar">Enviar cadastro</button></div>
+    <div class="jan-acoes"><button type="button" class="sec" data-volta>Cancelar</button><button id="cEnviar" data-salvar>Enviar cadastro</button></div>
   </form>`;
   $("[data-volta]", j.corpo).onclick = j.fechar;
   $("#fCad").onsubmit = async ev => {
@@ -890,12 +892,13 @@ function abrirTrocaSenha(obrigatoria){
     <label>Nova senha <input id="tsN1" type="password" autocomplete="new-password" placeholder="8+ caracteres, com número e símbolo"></label>
     <label>Repita a nova senha <input id="tsN2" type="password" autocomplete="new-password"></label>
     <div class="err" id="tsErr" role="alert"></div>
-    <div class="row"><button id="tsOk">Salvar nova senha</button>${obrigatoria ? "" : '<button class="sec" id="tsX">Cancelar</button>'}</div></div>`;
+    <div class="row"><button id="tsOk" data-salvar>Salvar nova senha</button>${obrigatoria ? "" : '<button class="sec" id="tsX">Cancelar</button>'}</div></div>`;
   document.body.appendChild(d);
   const fechar = () => d.remove();
   if (!obrigatoria){
     d._fechar = fechar;   // o Esc fecha; a troca obrigatória (senha fraca) não fecha
-    $("#tsX").onclick = fechar; d.onclick = e => { if (e.target === d) fechar(); };
+    d._pedir = () => fecharPedindo(d, fechar);   // com algo digitado, o Esc e o clique fora perguntam antes
+    $("#tsX").onclick = fechar; d.onclick = e => { if (e.target === d) d._pedir(); };
     $("#tsLink").onclick = async () => {   // o mesmo link do "Esqueci a senha", para o e-mail de quem está logado
       const b = $("#tsLink"), email = auth.currentUser && auth.currentUser.email; if (!email || b.disabled) return;
       b.disabled = true;
@@ -931,7 +934,7 @@ function telaPainel(aba){
   abaAtual = aba;
   desenharSidebar(aba);
   $("#app").innerHTML = `
-  <main class="${{configuracoes: "cfg-pagina", dashboard: "cfg-pagina", perfil: "cfg-pagina", atendimento: "wrap atend"}[aba] || "wrap"}">
+  <main class="${{configuracoes: "cfg-pagina", dashboard: "cfg-pagina", perfil: "cfg-pagina", atendimento: "cfg-pagina atend"}[aba] || "wrap"}">
     <div id="conteudo"></div>
   </main>
   <div class="toast" id="toast" role="status"></div>`;
@@ -1085,7 +1088,10 @@ const ERROS_ENCERRAM = MAX_TOKEN === MAX_CPF ? `o token ou o CPF ${MAX_TOKEN} ve
 /* ---------- Aba Atendimento ---------- */
 function telaAtendimento(){
   const fixa = perfil.unidade !== "TODAS";
+  // a barra branca do topo, a mesma das outras telas da barra lateral (Dashboard, Configurações)
   $("#conteudo").innerHTML = `
+    <div class="cfg-top"><h1>Modelos</h1><p>Escolha o modelo do termo, gere o link para o paciente assinar e acompanhe os de hoje</p></div>
+    <div class="cfg at-corpo">
     <div class="cols">
       <section class="card">
         <h2>Novo termo</h2>
@@ -1116,6 +1122,7 @@ function telaAtendimento(){
       <div id="hLista" class="hist-rola"></div>
       <p class="hint">Recomeça vazio todos os dias.${pode("dados") ? ' Os termos de outros dias ficam em <a href="#configuracoes/dados">Configurações → Dados</a>.' : ""}</p>
     </section>
+    </div>
 `;
   preencherAtendimento();
   $("#modelo").onchange = mostrarPrevia;
@@ -1405,14 +1412,61 @@ function abrirJanela({id = "", titulo, sub = "", topo = "", classe = "", fixa = 
     if (!d.isConnected) return;
     d.remove(); if (botao && botao.isConnected) botao.focus();
   };
+  // o X, o clique fora e o Esc perguntam antes se há algo mudado; fechar (Cancelar, depois de salvar) fecha direto
+  const pedir = () => fecharPedindo(d, fechar);
   d._fechar = fechar;   // o Esc fecha a janela aberta por último (ver o Esc, perto das rotas)
+  d._pedir = pedir;
   desligar.push(fechar);
   let fora = false;   // só fecha se o clique começou e terminou fora da janela
   d.onpointerdown = e => { fora = e.target === d; };
-  d.onclick = e => { if (!fixa && fora && e.target === d) fechar(); };
-  $(".jan-x", d).onclick = fechar;
+  d.onclick = e => { if (!fixa && fora && e.target === d) pedir(); };
+  $(".jan-x", d).onclick = pedir;   // o Enter no X (pelo teclado) também chega aqui
   $(".jan-x", d).focus();
   return {d, corpo: $(".jan-corpo", d), topo: $(".jan-topo", d), subtitulo, fechar};
+}
+/* Alterações não salvas: o X, o clique fora (onde ele fecha) e o Esc perguntam antes de fechar uma janela
+   com campos mudados. "Salvar" clica no botão de gravar da janela (as validações de sempre: faltando algo,
+   ela fica aberta mostrando o erro); "Cancelar" fecha sem salvar; Esc, o X ou o clique fora do aviso
+   voltam para o que a pessoa estava fazendo. O botão de gravar leva data-salvar; sem ele, ou sem nada
+   mudado, fecha direto. Os botões "Cancelar" das janelas e o fechar do próprio sistema (depois de
+   salvar) não perguntam. Cada campo guarda o valor que tinha no primeiro toque ou foco; mudou = algum
+   está diferente disso agora (digitar e apagar = não mudou). d._mudou() conta o que não é campo
+   (no termo, o lugar da assinatura marcado na página). */
+const ORIGINAL = new WeakMap();
+const campoAviso = el => !!el && !!el.matches && el.matches("input:not([type=hidden],[type=button],[type=submit],[type=reset],[type=search]),select,textarea");
+const valorCampo = el => el.type === "checkbox" || el.type === "radio" ? (el.checked ? "1" : "0")
+  : el.type === "file" ? [...(el.files || [])].map(f => f.name + ":" + f.size).join("|") : el.value;
+function guardarOriginal(el){
+  if (!campoAviso(el)) return;
+  if (el.type === "radio" && el.name)   // marcar um rádio desmarca o outro: guarda o grupo todo
+    (el.form || document).querySelectorAll("input[type=radio]").forEach(r => { if (r.name === el.name && !ORIGINAL.has(r)) ORIGINAL.set(r, valorCampo(r)); });
+  else if (!ORIGINAL.has(el)) ORIGINAL.set(el, valorCampo(el));
+}
+document.addEventListener("focusin", e => guardarOriginal(e.target), true);
+document.addEventListener("pointerdown", e => {
+  const t = e.target; if (!t || !t.closest) return;
+  guardarOriginal(t);
+  const l = t.closest("label"); if (l && l.control) guardarOriginal(l.control);
+}, true);
+const camposMudaram = raiz => [...raiz.querySelectorAll("input,select,textarea")].some(el => ORIGINAL.has(el) && campoAviso(el) && valorCampo(el) !== ORIGINAL.get(el));
+let avisoJan = null;
+function avisoNaoSalvo(salvar, descartar){
+  if (avisoJan && avisoJan.d.isConnected) return;
+  const j = avisoJan = abrirJanela({titulo: "Alterações não salvas", classe: "jan-p jan-aviso"});
+  const cx = $(".jan", j.d), n = "avT" + seqJanela;
+  cx.setAttribute("role", "alertdialog"); cx.setAttribute("aria-describedby", n);
+  $(".jan-x", j.d).title = "Voltar para a edição"; $(".jan-x", j.d).setAttribute("aria-label", "Voltar para a edição");
+  j.corpo.innerHTML = `<p class="jan-txt" id="${n}">Você mudou algo que ainda não foi salvo.</p>
+    <p class="hint av-dica">“Salvar” grava e fecha. “Cancelar” fecha sem salvar. Esc volta para o que você estava fazendo.</p>
+    <div class="jan-acoes"><button type="button" class="sec" data-av="cancelar">Cancelar</button><button type="button" data-av="salvar">${ICON.ok} Salvar</button></div>`;
+  $('[data-av="cancelar"]', j.corpo).onclick = () => { j.fechar(); descartar(); };
+  $('[data-av="salvar"]', j.corpo).onclick = () => { j.fechar(); salvar(); };
+  $('[data-av="salvar"]', j.corpo).focus();
+}
+function fecharPedindo(d, fechar){
+  const b = d.querySelector("[data-salvar]");
+  if (!b || b.disabled || !(camposMudaram(d) || (d._mudou && d._mudou()))) return fechar();
+  avisoNaoSalvo(() => { if (b.isConnected && !b.disabled) b.click(); }, fechar);
 }
 /* Seção da janela: título numa faixa azul clara, conteúdo embaixo */
 const secaoJanela = (icone, titulo, conteudo, extra = "") => `<section class="jan-sec"><h3 class="jan-sec-t">${icone}<span>${titulo}</span>${extra}</h3><div class="jan-sec-c">${conteudo}</div></section>`;
@@ -1538,7 +1592,7 @@ function formUnidade(u){
     <label>Nome da unidade <input id="unNome" maxlength="60" autocomplete="off" placeholder="Ex.: Salesianos"></label>
     ${linhaChave("Unidade ativa", "Desativada, não aparece no Atendimento.", interruptor('id="unAtiva"', u ? u[2] !== false : true, "Unidade ativa"))}
     <div class="err" id="unErr" role="alert"></div>
-    <div class="jan-acoes"><button type="button" class="sec" data-volta>Cancelar</button><button type="button" id="unOk">${u ? "Salvar alterações" : "Cadastrar unidade"}</button></div></div>`;
+    <div class="jan-acoes"><button type="button" class="sec" data-volta>Cancelar</button><button type="button" id="unOk" data-salvar>${u ? "Salvar alterações" : "Cadastrar unidade"}</button></div></div>`;
   if (u){ $("#unCod").value = u[0]; $("#unNome").value = u[1]; }
   $("#unCod").oninput = e => { e.target.value = digits(e.target.value).slice(0, 2); };
   $("[data-volta]", j.corpo).onclick = j.fechar;
@@ -1891,7 +1945,7 @@ function formUsuario(u, pedido = null){
       ${linhaChave("Todos os termos", "Inclui os termos que forem cadastrados depois.", interruptor('id="fuTodos"', !u || !u.termos, "Todos os termos"))}
       <ul class="fu-termos" id="fuTermos">${modelos.map(m => `<li><label class="chk"><input type="checkbox" value="${esc(familiaDe(m))}" ${u && u.termos && u.termos[familiaDe(m)] ? "checked" : ""}><span>${esc(m.nome)}${m.ativo ? "" : " <small>(inativo)</small>"}</span></label></li>`).join("") || '<li class="vazio">Nenhum termo cadastrado.</li>'}</ul>`)}
     <div class="err" id="fuErr" role="alert"></div>
-    <div class="jan-acoes"><button type="button" class="sec" data-volta>Cancelar</button><button type="button" id="fuOk">${pedido ? ICON.ok + " Autorizar acesso" : novo ? "Cadastrar usuário" : "Salvar alterações"}</button></div></div>`;
+    <div class="jan-acoes"><button type="button" class="sec" data-volta>Cancelar</button><button type="button" id="fuOk" data-salvar>${pedido ? ICON.ok + " Autorizar acesso" : novo ? "Cadastrar usuário" : "Salvar alterações"}</button></div></div>`;
   const quem = pedido || u, editar = !!u && !pedido;
   if (!editar){ $("#fuNome").value = quem ? quem.nome : ""; $("#fuEmail").value = quem ? quem.email : ""; }
   else $("#fuPerfil").onclick = () => j.fechar();   // o link abre o perfil, onde mudam nome e e-mail
@@ -2369,8 +2423,15 @@ function telaPerfilUsuario(uid, proprio = false){
       if (aba !== "sobre" || !abertos.size) return;
       if (e.key === "Enter" && e.target.matches("input:not([type=checkbox])")){ e.preventDefault(); salvar(); }
     };
-    // Esc com dados abertos para editar descarta a edição (antes de voltar de página)
-    escTela = () => { if (aba !== "sobre" || !abertos.size) return false; fecharEdicao(); const b = $('.pp-nav [data-aba="sobre"]', el); if (b) b.focus(); return true; };
+    // Esc com dados abertos para editar fecha a edição (antes de voltar de página). Com algo mudado, pergunta
+    // antes, como nas janelas: "Salvar" grava, "Cancelar" descarta, Esc volta para a edição.
+    escTela = () => {
+      if (aba !== "sobre" || !abertos.size) return false;
+      const descartar = () => { fecharEdicao(); const b = $('.pp-nav [data-aba="sobre"]', el); if (b) b.focus(); };
+      let mudou; try { mudou = coletar().partes.length > 0; } catch(_){ mudou = true; }   // valor que não passa na validação também é mudança
+      if (mudou) avisoNaoSalvo(salvar, descartar); else descartar();
+      return true;
+    };
   };
   const pintar = () => {
     if (!el.isConnected || !carregou) return;
@@ -2552,7 +2613,7 @@ const camposTermo = (botao, editar) => `
       <label>Onde fica a assinatura <select id="tPag" disabled>${OP_REGISTRO}</select></label>
       <p class="hint" id="tDica">${REGISTRO_TERMO}</p>
       <div class="err" id="tErr" role="alert"></div>
-      <button id="tOk" class="full">${botao}</button>`;
+      <button id="tOk" class="full" data-salvar>${botao}</button>`;
 function cfgNovoTermo(){
   $("#cfgCorpo").innerHTML = `<div class="cols">
     <section class="card"><h2>Novo termo</h2>${camposTermo("Cadastrar termo")}</section>
@@ -2620,6 +2681,7 @@ function formTermo(raiz, base, janela){
     } catch(e){ registrarErro("termo atual", e); if (minha === vez) err("Não foi possível abrir o PDF atual. Escolha o arquivo de novo."); }
   };
   if (base){ q("#tNome").value = base.nome; carregarBase(); }
+  if (janela) janela.d._mudou = () => !!pos;   // o lugar da assinatura marcado na página também conta como mudança
 
   q("#tArq").onchange = async e => {
     const f = e.target.files[0], minha = ++vez; bytes = doc = pos = null; trocou = false;
